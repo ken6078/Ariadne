@@ -1,0 +1,226 @@
+{
+  "states": {
+    "9b9a1319ba863ae64b97edccd6196242664cb8feb8570c47407675761060b075": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 78
+    },
+    "6a2e6994cf2c50cf8c7d3c6617b3f1490063f53ff2701ed93df82cf2bb0d4559": {
+      "url": "chrome-error://chromewebdata/",
+      "interactive_count": 0
+    },
+    "6e9701018b34f49586d7826903af505b55dd3b0c3b80a6a901537e6a97b8be06": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "4ad43a499920e9c59fbd874d7ec590b2442dc0c907df8fdb0165dc96b7beaa3e": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "e417a47184dee0a8f99a108b8109b622b4b706b93a0f6804ac1f0e9d8027b7da": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "7832455cd05d9743e4754cab3500b48e604671b081d85678b85287b6855a547f": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "285d7adeee1a49ce747f82dd8fe99f6abb120d52d72b13d7b06b4864e1d4bc8f": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "fc46a275fea62b509a146e8f1d0f2b1c5695ddcb1ffe696607e4a71cf03a9181": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "d445ad0f3b2e77ef770915ba12c82a958107176a7921b2b426190066b11102fb": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "f677fb19fb26b106e3454dbec32128e77163dc6d01d1b6472d2d9539345b8495": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "d4c298e4fd515d4ee0be251c8c19248fa7a3fcc3cfbc65ebb6ecb9ea93147305": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "bd27c1fa7a7ea3970c5d845c97370766051939038b3105e28bea37a0b9dcc79b": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "c408a18b61044433f52b7927c53fe86f275f40fae4d29bbf58c50170c31f9cc2": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "5850f9a81d1918e842634a5fd5eb1d780cfae04975e49d1b7576d7190ba06a9f": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "9483b011a894171eff948b32adbc569ddc698f63eb6b624c3e3c16372597115a": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "61eadfbeea5ef265c631fbe16134ae108fcc3b70f57070d09d40dc6f7b64846a": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "06cedd99130a90fe54bdcf0bf1739e87de47de39bff637c193618a86e4a80b6e": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "859986374202f2dd4704e8609b0a594d9f942552f3c97f33718d5dc3fa7e667d": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "cbc3c6f606b8c86e162379c8e578844445972037d243aecca80185fde33c5275": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "3e6cdb91767b8111d887ce85ae87020eba04257e6c07b62ecb12419a7966240a": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "6b3fcb0ca2f2775ecd35ea4e9cdf191662729eee0cc1624bc16ae2f45ca2377a": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "54cd23f97e3e373bcfba36e9d8e7263df931e6e9e6b0244e3b785fdbfab56108": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "81a77ce68e05f0bc00920c630b905948aace3ed46422fb101620958d49d3e806": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "8ded941323d9e9bedba9dd60d4235a72dec23135eaa6dd8b08d777db34a460d1": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "4b6cd75373bff9e31590d2aafbfd266f615b7913c0ea8991dd6e34cc403881d0": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "0af71619f3156c1851d1582a4cec89053073cc3bc4e8ccfa6bf1be5d506088ec": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "e9b64e1c95d0c461dcef908da04ad2a951ee04b2ad4dc0592ac4eea0c6cb060b": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "dc8bc40947b0c889c677de8285c4431909ba1a9fd5e5c4e1be427dca769461e5": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "cd22b7c1c0d630257ff2ae1590877bb2a9ab5c1613938f2a243041bf6a6d51d4": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "fc7407c3f53d3ed33be70440591284b1285b6420c07c7baee2038850fe35da68": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "9213cd9bb6c5412370fd7aced03f7d15b3d9d765a3a892b646e645fdf98491c8": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "94434ef07514741d146509f6b8c964ccd404c647c1873a17ad8b83a53f85c67a": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "7ce502176983a2a2a0443cde3129de59ebf121d6935eed1771fb0804e10f7e3d": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "3764d6d232aacd6dfa6fdbec6f2aeca7ddfe1ab802d596a26d677710e8c5561c": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "fa9ee60864372b92751b57373a324ff24dbb00f8a42fac858f922396595d387c": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "d3bb551d8fc149278840f129550290f77da3a5d9fc3188f39cda7670405b521f": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "44e2e63cb9b3a57db3061a862fd5853b8364a81b9e8ec1c24ce24fb48c0cede1": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "84ddbe10f4916ea66ee1b5ffd0ed6bb59a4a256a176b87f4ace2891beda98c5d": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "5a83f8ba5cc0ac68546b4cb4a93702f22abe5d66da4193ae25e13e102ad8c08b": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "86d9f2933884e933719d3157b0925d75230b2dbaf7d49e3633dafca04d91f582": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "539f59e31bcd75628c01affc17c19716ac2c930ef24e73f885664afe0aea5e43": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "43e99eecb526559d99355a990373b9afd882925decbb77f40b4ce71050ea1ba1": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "abc41ae01e5913c3fd5ebd3243f4dd3bfcf7f1677522d14f74168014c4877973": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "1a5275b305a152732a03ae0ca7285d77d797440d5b069f60c6aa127770c081eb": {
+      "url": "chrome-error://chromewebdata/",
+      "interactive_count": 1
+    },
+    "014928c4f40cd6439266b4aa1f6de72374e8d1da6079d806523a288d32c5526d": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "5116877e46cad7670d5b01a99b855fcb82517fa54b0558bf7681b7dafe4fa1b7": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "dd1d545a4a4eb0868966d22013dceef7e10a04eda8742ba033f00740adc55bc2": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    },
+    "57054be1d2647728cb8f8890868a157e70bb092e21023160c122031ddac1e850": {
+      "url": "http://localhost:3003/public/",
+      "interactive_count": 81
+    }
+  },
+  "actions_by_state": {},
+  "summary": {
+    "total_explored_pages": 48,
+    "functionality_trigger_rate": 0.0,
+    "causal_chain_depth": 0,
+    "total_edges": 0,
+    "total_interactive_elements": 3724,
+    "line_coverage_rate": 0.0,
+    "branch_coverage_rate": 0.0,
+    "statement_coverage_per_action": 0.0,
+    "coverage_comparison": {
+      "behavior_coverage": {
+        "total_explored_pages": 48,
+        "functionality_trigger_rate": 0.0
+      },
+      "code_coverage": {
+        "line_coverage_rate": 0.0,
+        "branch_coverage_rate": 0.0
+      }
+    },
+    "resource_milestones": {}
+  },
+  "code_coverage": {
+    "line_vector": [],
+    "branch_vector": []
+  },
+  "state_coverage_map": {},
+  "token_consumed": 1706613,
+  "steps": 82,
+  "action_attempts": 0
+}

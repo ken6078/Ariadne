@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Runtime outputs
+results/
+output/
+output_runs/
+tmp_run_logs/
+parallel_runs/
+knowledge_base/
+*.log
+
+# Environment
+.env
+*.pid
+
+# Docker
+docker/
+
+# AUT container images/fixtures (large binaries, not source)
+AUTZIPS/
+
+# Screenshots
+screenshot/

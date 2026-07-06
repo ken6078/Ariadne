@@ -1,0 +1,52 @@
+{
+  "//": "Run-artifact dirs (results/ alone is 62GB / 246k files) were being watched, indexed and type-checked by VSCode, ballooning the extension host until VSCode crashed. Exclude them from every scanner.",
+
+  "files.watcherExclude": {
+    "**/results/**": true,
+    "**/output_runs/**": true,
+    "**/tmp_run_logs/**": true,
+    "**/parallel_runs/**": true,
+    "**/logs/**": true,
+    "**/screenshot/**": true,
+    "**/screenshots/**": true,
+    "**/webgraph/**": true,
+    "**/plantree/**": true,
+    "**/AUTZIPS/**": true,
+    "**/__pycache__/**": true,
+    "**/.git/objects/**": true
+  },
+
+  "search.exclude": {
+    "**/results": true,
+    "**/output_runs": true,
+    "**/tmp_run_logs": true,
+    "**/parallel_runs": true,
+    "**/logs": true,
+    "**/screenshot": true,
+    "**/screenshots": true,
+    "**/webgraph": true,
+    "**/plantree": true,
+    "**/AUTZIPS": true,
+    "**/__pycache__": true,
+    "**/*.pyc": true
+  },
+
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true
+  },
+
+  "python.analysis.exclude": [
+    "**/results/**",
+    "**/output_runs/**",
+    "**/tmp_run_logs/**",
+    "**/parallel_runs/**",
+    "**/logs/**",
+    "**/AUTZIPS/**"
+  ],
+  "python.analysis.diagnosticMode": "openFilesOnly",
+  "python.analysis.indexing": false,
+  "python.analysis.autoImportCompletions": false,
+
+  "files.hotExit": "off"
+}

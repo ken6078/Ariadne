@@ -1,0 +1,2777 @@
+"""Agent main loop — Perceive → Think → Act → Update.
+
+A **page-agnostic** agent with graph-based experience memory.
+No ``if goal == "LOGIN"``, no page-type branching, no form-type inference.
+
+The agent:
+1. Observes the page  (PagePerceptor)
+2. Checks DirectedGraph for a successful historical payload at this UI state
+3. Any page with form fields → _handle_generic_form  (single handler)
+   a. Memory hit → reuse payload from graph edge
+   b. No memory  → fill from ResourcePool + SyntheticDataGenerator
+4. Post-submit verification: state transition (new hash ≠ old hash) OR
+   success signals.  Period.
+5. When ACCOUNT+PASSWORD were filled and form succeeded → CredentialStore
+   updated automatically
+6. Updates the site-map directed graph  (DirectedGraph)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import signal
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin, urlparse
+
+from agent_framework import (
+    ActionCommand,
+    CRUDIntent,
+    CredentialStore,
+    DirectedGraph,
+    FormField,
+    FuzzyMatcher,
+    InteractiveElement,
+    NavigationEdge,
+    PagePerceptor,
+    PageType,
+    Perception,
+    PlanningNode,
+    PlanningStatus,
+    Resource,
+    ResourcePool,
+    SemanticResourceViewport,
+    StateNode,
+    TaskGraph,
+)
+from agent_framework.adapters import DOMParser
+from agent_framework.resource_injector import (
+    GenericResourceInjector,
+    InjectedValue,
+    ResourcePoolProvider,
+    SyntheticDataGenerator,
+)
+from agent_framework.error_correction import (
+    DOMSnapshot,
+    DOMDiff,
+    ErrorCorrectionEngine,
+    ErrorFieldMapping,
+)
+from infrastructure import DependencyInjector
+from infrastructure.browser_drivers import CapturedRequest
+
+# ── Architecture modules (P40+) ─────────────────────────────────────
+from core.logging import _log, _think
+from core.classifiers import (
+    classify_crud_intent as _classify_crud_intent,
+    normalize_url as _normalize_url,
+    form_fingerprint as _form_fingerprint,
+    _CREATE_PATTERNS,
+    _READ_PATTERNS,
+    _UPDATE_PATTERNS,
+    _DELETE_PATTERNS,
+    _CRUD_ACTION_PATTERNS,
+    _SKIP_LINK_PATTERNS,
+    _SKIP_ELEMENT_PATTERNS,
+    _NOISE_QUERY_PARAMS,
+    _SUCCESS_PHRASES,
+    _SAVE_BUTTON_SELECTORS,
+    _SAVE_BUTTON_TEXT_PATTERNS,
+)
+from core.overlay import (
+    _OVERLAY_SELECTORS,
+    _OVERLAY_CLOSE_SELECTORS,
+    overlay_has_form_fields as _overlay_has_form_fields,
+    dismiss_overlays as _dismiss_overlays,
+    has_visible_overlay as _has_visible_overlay,
+    capture_dom_snapshot as _capture_dom_snapshot,
+    compute_and_log_diff as _compute_and_log_diff,
+    store_error_field_mappings as _store_error_field_mappings,
+    detect_form_sections as _detect_form_sections_raw,
+)
+
+
+# ---------------------------------------------------------------------------
+# Agent context — all mutable state in one place
+# ---------------------------------------------------------------------------
+
+GRAPH_PERSIST_FILENAME = "site_map.json"
+
+
+@dataclass
+class AgentContext:
+    runtime: Any                  # AppRuntime
+    perceptor: PagePerceptor
+    cred_store: CredentialStore
+    viewport: SemanticResourceViewport
+    matcher: FuzzyMatcher
+    generator: SyntheticDataGenerator
+    aut_name: str
+    aut_url: str
+    max_steps: int = 25
+    last_state_hash: Optional[str] = None
+    plan: List[PlanningNode] = field(default_factory=list)
+    # Tracks what was filled in the most recent form submission
+    _last_fill_payload: Optional[Dict[str, str]] = None
+    _last_fill_hash: Optional[str] = None  # ui_hash before submit
+    # Exploration tracking
+    _filled_states: set = field(default_factory=set)   # ui_hashes where a form was already filled
+    _visited_links: set = field(default_factory=set)   # normalized URLs already navigated to
+    _interacted_url_selectors: set = field(default_factory=set)  # "url|selector" already interacted in idle mode
+    # ISP (Input Space Partitioning) tracking
+    _isp_tested_states: set = field(default_factory=set)   # ui_hashes where all ISP negative combos tested
+    _isp_negative_results: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # ui_hash -> list of negative test results
+    # CAUSAL_RECOVERY_MODE: when True, forbid reading credentials from env vars
+    causal_recovery_mode: bool = False
+    # Visual Evidence Chain — results directory for runs
+    results_dir: Optional[str] = None
+    # --- P33: Error Correction Engine ---
+    _error_engine: ErrorCorrectionEngine = field(default_factory=ErrorCorrectionEngine)
+    # DOM snapshot before submit (for diff analysis)
+    _pre_submit_snapshot: Optional[DOMSnapshot] = None
+    # Navigation dedup — "url|selector" pairs marked EXPLORED
+    _explored_nav: set = field(default_factory=set)
+    # DEAD_END detection
+    _consecutive_no_progress: int = 0
+    _last_state_count: int = 0
+    _dead_ends: set = field(default_factory=set)  # ui_hashes marked DEAD_END
+    # Plantree persistence — records every plan snapshot
+    _plan_history: List[Dict[str, Any]] = field(default_factory=list)
+    _current_step: int = 0
+    # --- P7: Two-Phase Runner ---
+    # Phase 1 (growth) caches destructive actions; Phase 2 replays them
+    _deferred_destructive: List[Dict[str, Any]] = field(default_factory=list)
+    _destruction_phase: bool = False  # True when executing cached deletes
+    # --- P6: Multi-Role Session ---
+    _roles_explored: set = field(default_factory=set)  # role names that completed growth
+    _current_role: str = "primary"  # human-readable label for current session
+    # --- P5: Strategy Switching (coverage stall detection) ---
+    _coverage_stall_count: int = 0       # consecutive steps with zero coverage gain
+    _last_coverage_pct: float = 0.0      # last recorded coverage percentage
+    _deep_interaction_mode: bool = False  # True = prioritize forms+saves over navigation
+
+
+def _graph_persist_path(ctx: AgentContext) -> str:
+    if ctx.results_dir:
+        return os.path.join(ctx.results_dir, "webgraph", GRAPH_PERSIST_FILENAME)
+    base = os.environ.get("SCREENSHOT_DIR", "output/screenshots")
+    return os.path.join(os.path.dirname(base), GRAPH_PERSIST_FILENAME)
+
+
+def _create_results_dir() -> str:
+    """Create timestamped results directory: results/YYYY_MM_DD_HHMM/{logs,webgraph,plantree,screenshot}."""
+    ts = time.strftime("%Y_%m_%d_%H%M")
+    base = os.path.join("results", ts)
+    for sub in ("logs", "webgraph", "plantree", "screenshot"):
+        os.makedirs(os.path.join(base, sub), exist_ok=True)
+    return base
+
+
+def _build_context() -> AgentContext:
+    runtime = DependencyInjector().build_runtime()
+    aut_name = os.environ.get("AUT_NAME", "unknown")
+
+    # Create results directory
+    results_dir = _create_results_dir()
+
+    cred_path = os.environ.get(
+        "CREDENTIAL_STORE_PATH",
+        os.path.join(results_dir, "credential_store.json"),
+    )
+    screenshot_dir = os.path.join(results_dir, "screenshot")
+    ctx = AgentContext(
+        runtime=runtime,
+        perceptor=PagePerceptor(),
+        cred_store=CredentialStore(path=cred_path),
+        viewport=SemanticResourceViewport(),
+        matcher=FuzzyMatcher(),
+        generator=SyntheticDataGenerator(),
+        aut_name=aut_name,
+        aut_url=os.environ.get("AUT_ROOT_URL", "http://localhost:3000"),
+        max_steps=int(os.environ.get("MAX_AGENT_STEPS", "25")),
+        causal_recovery_mode=os.environ.get("CAUSAL_RECOVERY_MODE", "0").strip() in ("1", "true", "yes"),
+        results_dir=results_dir,
+    )
+
+    # Point screenshot dir to results dir
+    if hasattr(ctx.runtime.browser, '_screenshot_dir'):
+        ctx.runtime.browser._screenshot_dir = screenshot_dir
+
+    # Load persisted graph memory (check both old and new locations)
+    gp = _graph_persist_path(ctx)
+    old_gp = os.path.join(os.environ.get("SCREENSHOT_DIR", "output/screenshots"), "..", GRAPH_PERSIST_FILENAME)
+    for candidate in (gp, old_gp):
+        if os.path.exists(candidate):
+            ctx.runtime.site_map = DirectedGraph.load_from_file(candidate)
+            _log("Memory", f"Loaded graph memory from {candidate}")
+            break
+    return ctx
+
+
+# ---------------------------------------------------------------------------
+# Logging helpers for perception & plan
+# ---------------------------------------------------------------------------
+
+def _log_perception(step: int, p: Perception) -> None:
+    _log("Perception", f"Step {step}: {p.page_type.value} @ {p.url}")
+    for ff in p.form_fields:
+        if ff.field_type not in ("button", "submit"):
+            _log("Perception", f"  field {ff.semantic_role}: {ff.selector} (type={ff.field_type})")
+    for ff in p.form_fields:
+        if ff.field_type in ("button", "submit"):
+            _log("Perception", f"  button: {ff.selector} '{ff.name}'")
+    if p.error_signals:
+        for err in p.error_signals:
+            _log("Perception", f"  error: '{err.message}' (type={err.error_type})")
+    if p.success_signals:
+        _log("Perception", f"  success: {p.success_signals}")
+    if p.register_link:
+        _log("Perception", f"  link[register]: '{p.register_link.text}' -> {p.register_link.href}")
+    if p.login_link:
+        _log("Perception", f"  link[login]: '{p.login_link.text}' -> {p.login_link.href}")
+
+
+def _log_plan(ctx: AgentContext) -> None:
+    plan = ctx.plan
+    for i, node in enumerate(plan, 1):
+        status = node.status.value if hasattr(node.status, "value") else str(node.status)
+        _log("Plan", f"  {i}. [{status}] {node.goal}  <- motivation: {node.motivation}")
+        if node.pre_conditions:
+            _log("Plan", f"     needs: {node.pre_conditions}")
+        if node.post_conditions:
+            _log("Plan", f"     produces: {node.post_conditions}")
+    # Record snapshot for persistence
+    snapshot = {
+        "step": ctx._current_step,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "nodes": [
+            {
+                "goal": n.goal,
+                "motivation": n.motivation,
+                "status": n.status.value if hasattr(n.status, "value") else str(n.status),
+                "pre_conditions": n.pre_conditions,
+                "post_conditions": n.post_conditions,
+            }
+            for n in plan
+        ],
+    }
+    ctx._plan_history.append(snapshot)
+    # Incremental save — numbered snapshot so data survives SIGKILL
+    if ctx.results_dir:
+        step_file = os.path.join(
+            ctx.results_dir, "plantree",
+            f"plantree_step_{ctx._current_step:04d}.json",
+        )
+        try:
+            with open(step_file, "w", encoding="utf-8") as f:
+                json.dump(ctx._plan_history, f, indent=2, ensure_ascii=False)
+        except Exception as exc:
+            _log("Warn", f"Failed to save incremental plantree: {exc}")
+
+
+def _save_plan_tree(ctx: AgentContext) -> None:
+    """Persist the accumulated plan history to plantree/plan_tree.json."""
+    if not ctx.results_dir or not ctx._plan_history:
+        return
+    dest = os.path.join(ctx.results_dir, "plantree", "plan_tree.json")
+    with open(dest, "w", encoding="utf-8") as f:
+        json.dump(ctx._plan_history, f, indent=2, ensure_ascii=False)
+    _log("Agent", f"Plan tree saved ({len(ctx._plan_history)} snapshots) -> {dest}")
+
+
+# ---------------------------------------------------------------------------
+# Site-map (DirectedGraph) updates
+# ---------------------------------------------------------------------------
+
+def _update_site_map(ctx: AgentContext, state: Dict[str, Any], p: Perception) -> None:
+    site_map: DirectedGraph = ctx.runtime.site_map
+    parser = DOMParser()
+    state_node = parser.parse(str(state.get("html") or ""), str(state.get("url") or ""))
+    is_new = state_node.ui_hash not in site_map.states
+    site_map.add_state(state_node)
+
+    # Visual Evidence: screenshot on new state discovery → copy to webgraph/
+    if is_new and ctx.results_dir:
+        shot_path = state.get("screenshot_path")
+        if shot_path:
+            dest = os.path.join(ctx.results_dir, "webgraph", f"{state_node.ui_hash[:16]}.png")
+            try:
+                import shutil
+                shutil.copy2(shot_path, dest)
+                site_map.states[state_node.ui_hash].screenshot_path = dest
+                _log("Visual", f"Screenshot bound to new state {state_node.ui_hash[:8]} -> {dest}")
+            except Exception:
+                site_map.states[state_node.ui_hash].screenshot_path = shot_path
+
+    if p.has_login_form:
+        site_map.register_functionality(state_node.ui_hash, "LOGIN")
+    if p.has_register_form:
+        site_map.register_functionality(state_node.ui_hash, "REGISTER")
+    if p.page_type == PageType.DASHBOARD:
+        site_map.register_functionality(state_node.ui_hash, "DASHBOARD")
+
+    if ctx.last_state_hash and ctx.last_state_hash != state_node.ui_hash:
+        site_map.add_transition(
+            ctx.last_state_hash,
+            state_node.ui_hash,
+            NavigationEdge(action_type="navigate", target_locator=p.url),
+        )
+        _log("SiteMap", f"edge {ctx.last_state_hash[:8]}..{state_node.ui_hash[:8]} ({p.url})")
+
+    ctx.last_state_hash = state_node.ui_hash
+
+
+def _persist_graph(ctx: AgentContext) -> None:
+    """Save graph to disk after important transitions."""
+    gp = _graph_persist_path(ctx)
+    ctx.runtime.site_map.save_to_file(gp)
+
+
+def _persist_graph_incremental(ctx: AgentContext, step: int) -> None:
+    """Save a numbered webgraph snapshot so data survives SIGKILL."""
+    if not ctx.results_dir:
+        return
+    step_file = os.path.join(
+        ctx.results_dir, "webgraph",
+        f"webgraph_step_{step:04d}.json",
+    )
+    try:
+        ctx.runtime.site_map.save_to_file(step_file)
+    except Exception as exc:
+        _log("Warn", f"Failed to save incremental webgraph: {exc}")
+
+
+def _track_coverage(ctx: AgentContext, state: Dict[str, Any]) -> None:
+    url = str(state.get("url") or "")
+    dom = str(state.get("html") or "")
+    tracker = ctx.runtime.blackbox_coverage_tracker
+    state_hash = tracker.record_visit(url=url, dom_content=dom)
+    tracker.collect_whitebox_for_state(state_hash=state_hash)
+
+
+# P5: Stall threshold — after this many consecutive zero-gain steps,
+# switch to deep interaction mode (skip exploration, prioritize forms+saves)
+_STALL_THRESHOLD = 8
+
+
+def _update_coverage_stall(ctx: AgentContext) -> None:
+    """Check if coverage has grown since last step.  If not, increment stall
+    counter.  After _STALL_THRESHOLD consecutive stalls, switch to deep
+    interaction mode."""
+    tracker = ctx.runtime.blackbox_coverage_tracker
+    try:
+        current_pct = tracker.current_line_pct()
+    except Exception:
+        return  # no whitebox data yet
+
+    if current_pct > ctx._last_coverage_pct + 0.01:
+        # Coverage grew — reset stall counter and exit deep mode if active
+        if ctx._deep_interaction_mode:
+            _log("P5-Strategy", f"Coverage grew to {current_pct:.2f}% — exiting deep interaction mode")
+            ctx._deep_interaction_mode = False
+        ctx._coverage_stall_count = 0
+        ctx._last_coverage_pct = current_pct
+    else:
+        ctx._coverage_stall_count += 1
+        if not ctx._deep_interaction_mode and ctx._coverage_stall_count >= _STALL_THRESHOLD:
+            _log("P5-Strategy", f"Coverage stalled for {ctx._coverage_stall_count} steps at {current_pct:.2f}% — entering deep interaction mode")
+            ctx._deep_interaction_mode = True
+
+
+# ---------------------------------------------------------------------------
+# Resource seeding — push credentials into ResourcePool (no goal inference)
+# ---------------------------------------------------------------------------
+
+def _seed_resources(ctx: AgentContext) -> None:
+    """Push any available credentials into the ResourcePool.
+
+    Zero goal-specific logic — just makes ACCOUNT/PASSWORD available
+    if known from the credential store.  No env var cheating.
+    """
+    pool: ResourcePool = ctx.runtime.resource_pool
+
+    # Already seeded?
+    has_account = any(r.type == "ACCOUNT" and r.is_available() for r in pool.all())
+    if has_account:
+        return
+
+    # 1. Credential store
+    stored = ctx.cred_store.get_best(ctx.aut_name)
+    if stored:
+        _think(f"CredentialStore has an entry: {stored.username} (status={stored.status})")
+        pool.add(Resource(type="ACCOUNT", value={"value": stored.username}))
+        pool.add(Resource(type="PASSWORD", value={"value": stored.password}))
+        return
+
+    # 2. No credentials — agent must discover them from the page
+    _think("No credentials in store — agent must discover login/register from page content")
+
+
+# ---------------------------------------------------------------------------
+# Resource-driven form filling — zero hardcoded values
+# ---------------------------------------------------------------------------
+
+def _build_injector(ctx: AgentContext, overlay: Optional[Dict[str, str]] = None) -> GenericResourceInjector:
+    """Build an injector with the current ResourcePool + optional overlay."""
+    provider = ResourcePoolProvider(ctx.runtime.resource_pool, overlay=overlay or {})
+    return GenericResourceInjector(provider=provider, generator=ctx.generator)
+
+
+def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
+                      injector: GenericResourceInjector) -> Dict[str, str]:
+    """Fill every field in the form — driven entirely by semantic roles.
+
+    Returns a dict mapping semantic_role → filled_value (for graph recording).
+    Includes post-fill silence (networkidle wait) and field dependency tracking.
+    """
+    perception = ctx.perceptor.perceive(state)
+    pairs: List[Dict[str, str]] = []
+    filled_selectors: set[str] = set()
+    payload: Dict[str, str] = {}
+    site_map: DirectedGraph = ctx.runtime.site_map
+
+    for ff in perception.form_fields:
+        if ff.selector in filled_selectors:
+            continue
+        if ff.field_type in ("button", "submit", "hidden", "checkbox", "radio"):
+            continue
+        # P42: Skip file inputs here — handled separately below
+        if ff.field_type == "file":
+            continue
+        if ff.semantic_role == "UNKNOWN":
+            continue
+
+        injected = injector.inject(ff.semantic_role)
+        if not injected.value:
+            continue
+
+        pair: Dict[str, str] = {"selector": ff.selector, "value": injected.value}
+        if ff.field_type == "select":
+            pair["type"] = "select"
+        pairs.append(pair)
+        filled_selectors.add(ff.selector)
+        payload[ff.semantic_role] = injected.value
+        _log("Action", f"fill {ff.semantic_role} -> {ff.selector} (source={injected.source})")
+
+        # Mark this element as interacted in the graph
+        if ctx.last_state_hash:
+            site_map.mark_element_interacted(ctx.last_state_hash, ff.selector)
+
+    if pairs:
+        result = ctx.runtime.browser.execute(ActionCommand(
+            goal_id="fill_form", action_name="fill_many", params={"pairs": pairs},
+        ))
+
+        # --- Network side-effect monitoring on fills ---
+        api_requests = result.extra.get("api_requests", [])
+        has_api_failure = result.extra.get("has_api_failure", False)
+        if api_requests:
+            _log("Network", f"Fill triggered {len(api_requests)} API call(s)")
+            for cr in api_requests:
+                _log("Network", f"  {cr.method} {cr.url} -> status={cr.status} failed={cr.failed}")
+        if has_api_failure:
+            _log("Network", "WARNING: API failure detected after fill — marking UNSUCCESSFUL")
+
+        # --- Field dependency awareness ---
+        # Re-perceive after fill to detect new errors or new fields
+        post_fill_state = ctx.runtime.browser.observe_state()
+        post_perception = ctx.perceptor.perceive(post_fill_state)
+
+        # Check for new error signals after filling
+        if post_perception.error_signals:
+            for err in post_perception.error_signals:
+                _log("FieldDep", f"Error after fill: '{err.message}' (type={err.error_type})")
+            # Record causal relationship: filling these fields caused errors
+            if ctx.last_state_hash:
+                for sel in filled_selectors:
+                    site_map.mark_element_interacted(ctx.last_state_hash, sel)
+
+        # Check for new fields appearing after fill (dynamic form expansion)
+        pre_selectors = {ff.selector for ff in perception.form_fields}
+        post_selectors = {ff.selector for ff in post_perception.form_fields}
+        new_fields = post_selectors - pre_selectors
+        if new_fields:
+            _log("FieldDep", f"New fields appeared after fill: {new_fields}")
+            # Re-register elements to capture newly appeared fields
+            _register_page_elements(ctx, post_fill_state)
+
+    # --- P42: File Upload Handling ---
+    _handle_file_inputs(ctx, perception, site_map)
+
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# P42: File Upload Interaction — detect file inputs and inject test files
+# ---------------------------------------------------------------------------
+
+# Map of MIME accept patterns to test fixture files
+_FILE_TYPE_MAP = {
+    ".csv": "test.csv",
+    "text/csv": "test.csv",
+    ".txt": "test.csv",
+    "text/plain": "test.csv",
+}
+
+_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), "resources")
+
+
+def _get_test_file_for_input(accept_attr: str) -> Optional[str]:
+    """Given an ``accept`` attribute value, find a matching test fixture file."""
+    if not accept_attr:
+        # Default: provide CSV (most common import format)
+        csv_path = os.path.join(_RESOURCES_DIR, "test.csv")
+        return csv_path if os.path.exists(csv_path) else None
+
+    for pattern, filename in _FILE_TYPE_MAP.items():
+        if pattern in accept_attr.lower():
+            path = os.path.join(_RESOURCES_DIR, filename)
+            if os.path.exists(path):
+                return path
+    return None
+
+
+def _handle_file_inputs(
+    ctx: AgentContext, perception: Perception, site_map: DirectedGraph,
+) -> int:
+    """Detect input[type='file'] and inject test files via Playwright.
+
+    Returns count of file inputs handled.
+    """
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return 0
+    page = browser.page
+    handled = 0
+
+    # Check perception for file inputs
+    file_fields = [ff for ff in perception.form_fields if ff.field_type == "file"]
+
+    # Also scan DOM directly for file inputs not found by perception
+    try:
+        dom_file_inputs = page.query_selector_all("input[type='file']")
+        seen_selectors = {ff.selector for ff in file_fields}
+        for el in dom_file_inputs:
+            el_id = el.get_attribute("id") or ""
+            el_name = el.get_attribute("name") or ""
+            sel = f"#{el_id}" if el_id else (f"input[name='{el_name}']" if el_name else "")
+            if sel and sel not in seen_selectors:
+                seen_selectors.add(sel)
+                file_fields.append(FormField(
+                    selector=sel, field_type="file",
+                    name=el_name, semantic_role="FILE_UPLOAD",
+                ))
+    except Exception:
+        pass
+
+    for ff in file_fields:
+        accept = ""
+        try:
+            el = page.query_selector(ff.selector)
+            if el:
+                accept = el.get_attribute("accept") or ""
+        except Exception:
+            pass
+
+        test_file = _get_test_file_for_input(accept)
+        if not test_file:
+            _log("P42-Upload", f"No test file available for {ff.selector} (accept={accept})")
+            continue
+
+        _log("P42-Upload", f"Injecting file '{os.path.basename(test_file)}' into {ff.selector}")
+        result = browser.execute(ActionCommand(
+            goal_id="file_upload", action_name="set_input_files",
+            params={"selector": ff.selector, "files": [test_file]},
+        ))
+        if result.success:
+            handled += 1
+            if ctx.last_state_hash:
+                site_map.mark_element_interacted(ctx.last_state_hash, ff.selector)
+
+    if handled > 0:
+        _log("P42-Upload", f"Injected {handled} test file(s)")
+
+    return handled
+
+
+def _submit_form(ctx: AgentContext, state: Dict[str, Any],
+                 container_selector: Optional[str] = None) -> bool:
+    """Click the SUBMIT-like button found on the page.
+
+    P40: When *container_selector* is provided, restrict the search to
+    buttons within that container (e.g. a specific ``<form>`` element).
+    This enables container-bound submission for multi-section pages.
+    """
+    site_map: DirectedGraph = ctx.runtime.site_map
+
+    # P40: Container-bound submit — search within a specific form section
+    if container_selector and hasattr(ctx.runtime.browser, 'page'):
+        page = ctx.runtime.browser.page
+        try:
+            container = page.query_selector(container_selector)
+            if container:
+                for btn_sel in (
+                    "button[type='submit']", "input[type='submit']",
+                    "button:not([type])", ".btn-success", ".btn-primary",
+                ):
+                    btn = container.query_selector(btn_sel)
+                    if btn and btn.is_visible():
+                        full_sel = f"{container_selector} {btn_sel}"
+                        _log("Action", f"click container-bound SUBMIT -> {full_sel}")
+                        if ctx.last_state_hash:
+                            site_map.mark_element_interacted(ctx.last_state_hash, full_sel)
+                        btn.click()
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=5000)
+                        except Exception:
+                            pass
+                        return True
+        except Exception:
+            pass
+        # Fall through to global search if container search failed
+
+    raw_html = str(state.get("html") or "")
+    candidates = ctx.viewport.get_actionable_elements(raw_html, required_resources=[])
+    submit_match = ctx.matcher.best_match(candidates, semantic_targets=["SUBMIT"])
+    if submit_match:
+        _log("Action", f"click SUBMIT -> {submit_match.selector} (score={submit_match.score})")
+        if ctx.last_state_hash:
+            site_map.mark_element_interacted(ctx.last_state_hash, submit_match.selector)
+        result = ctx.runtime.browser.execute(ActionCommand(
+            goal_id="submit_form", action_name="click", params={"selector": submit_match.selector},
+        ))
+        return result.success
+    # Fallback: look for any button/submit in perception
+    perception = ctx.perceptor.perceive(state)
+    for ff in perception.form_fields:
+        if ff.field_type in ("submit", "button") and ff.selector:
+            _log("Action", f"click button -> {ff.selector} '{ff.name}'")
+            if ctx.last_state_hash:
+                site_map.mark_element_interacted(ctx.last_state_hash, ff.selector)
+            result = ctx.runtime.browser.execute(ActionCommand(
+                goal_id="submit_form", action_name="click", params={"selector": ff.selector},
+            ))
+            return result.success
+    _think("SUBMIT button not found")
+    return False
+
+
+# ---------------------------------------------------------------------------
+# P40: Multi-Section Form Handler
+# ---------------------------------------------------------------------------
+
+def _fill_form_section(ctx: AgentContext, page: Any,
+                       form_selector: str) -> Dict[str, str]:
+    """Fill fields within a specific <form> container using Playwright.
+
+    Returns a dict of semantic_role → filled_value for fields in this section.
+    """
+    payload: Dict[str, str] = {}
+    try:
+        container = page.query_selector(form_selector)
+        if not container:
+            return payload
+
+        for tag in ("input", "select", "textarea"):
+            for el in container.query_selector_all(
+                f"{tag}:not([type='hidden']):not([type='submit'])"
+                f":not([type='button']):not([type='checkbox'])"
+                f":not([type='radio'])"
+            ):
+                if not el.is_visible():
+                    continue
+                name = el.get_attribute("name") or el.get_attribute("id") or ""
+                if not name:
+                    continue
+                field_type = el.get_attribute("type") or tag
+                semantic_role = name.upper().replace("-", "_").replace(" ", "_")
+
+                injector = _build_injector(ctx)
+                injected = injector.inject(semantic_role)
+                if not injected.value:
+                    continue
+
+                selector = f"#{el.get_attribute('id')}" if el.get_attribute("id") else f"{form_selector} [name='{name}']"
+                _log("P40-Fill", f"fill {semantic_role} -> {selector} (source={injected.source})")
+
+                if tag == "select" or field_type == "select":
+                    try:
+                        page.select_option(selector, injected.value)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        page.fill(selector, injected.value)
+                    except Exception:
+                        pass
+                payload[semantic_role] = injected.value
+
+    except Exception as exc:
+        _log("P40-Fill", f"Error filling section {form_selector}: {exc}")
+
+    return payload
+
+
+def _handle_multi_section_forms(ctx: AgentContext, state: Dict[str, Any]) -> str:
+    """P40: Handle pages with multiple <form> sections independently.
+
+    Detects multiple forms, fills each one with appropriate data, and clicks
+    the container-bound submit button for each section.
+    Returns "CONTINUE" if any section was processed.
+    """
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return "SKIP"
+    page = browser.page
+
+    sections = _detect_form_sections_raw(page)
+    if not sections:
+        return "SKIP"
+
+    _log("P40-Multi", f"Detected {len(sections)} form section(s) on page")
+
+    processed_any = False
+    for section in sections:
+        form_sel = section["form_selector"]
+        dedup_key = f"P40|{_normalize_url(str(state.get('url', '')))}|{form_sel}"
+        if dedup_key in ctx._filled_states:
+            _log("P40-Multi", f"Section {form_sel} already processed — skipping")
+            continue
+
+        ctx._filled_states.add(dedup_key)
+        _log("P40-Multi", f"Processing section: {form_sel} (fields={section['field_count']}, has_submit={section['has_submit']})")
+
+        # Fill fields in this section
+        payload = _fill_form_section(ctx, page, form_sel)
+        if not payload:
+            _log("P40-Multi", f"No fields filled in {form_sel} — skipping submit")
+            continue
+
+        # Submit using the section's own button
+        state_for_submit = browser.observe_state()
+        _submit_form(ctx, state_for_submit, container_selector=form_sel)
+
+        # Track coverage after each section
+        _track_coverage(ctx, browser.observe_state())
+        processed_any = True
+
+        # Dismiss any overlays from the submission
+        _dismiss_overlays(ctx)
+
+        _log("P40-Multi", f"Section {form_sel} processed with {len(payload)} field(s)")
+
+    return "CONTINUE" if processed_any else "SKIP"
+
+
+# ---------------------------------------------------------------------------
+# Causal recovery — query TaskGraph for resource producers
+# ---------------------------------------------------------------------------
+
+def _find_producer_for_resource(ctx: AgentContext, resource_type: str) -> Optional[PlanningNode]:
+    """Search the TaskGraph for any node whose post_conditions include
+    *resource_type*.  This is the 'causal trace-back' step."""
+    tree: TaskGraph = ctx.runtime.planning_tree
+    for node in tree.iter_nodes():
+        if resource_type in node.post_conditions:
+            _think(f"TaskGraph: node '{node.goal}' can produce {resource_type}")
+            return node
+    _think(f"TaskGraph: no producer found for {resource_type}")
+    return None
+
+
+def _ensure_register_node_in_tree(ctx: AgentContext) -> None:
+    """Make sure a 'register_account' node exists in the TaskGraph that
+    produces VALID_ACCOUNT.  If not, create one dynamically."""
+    tree: TaskGraph = ctx.runtime.planning_tree
+    if "register_account" not in tree.nodes:
+        register_node = PlanningNode(
+            goal="register_account",
+            pre_conditions=["PAGE_READY"],
+            post_conditions=["VALID_ACCOUNT"],
+            motivation="Dynamically inserted — no valid credentials available, must self-register",
+        )
+        tree.add_node(register_node)
+        _think("Injected 'register_account' node into TaskGraph → produces VALID_ACCOUNT")
+
+
+def _causal_search_for_credentials(ctx: AgentContext, p: Perception) -> str:
+    """When no ACCOUNT resource exists and the form needs one,
+    trace back through the TaskGraph to find a producer of VALID_ACCOUNT.
+
+    Returns: "CONTINUE" if a recovery path was found, "FATAL" otherwise.
+    """
+    _think("=== CAUSAL TRACE-BACK: searching for a producer of VALID_ACCOUNT ===")
+
+    _ensure_register_node_in_tree(ctx)
+    producer = _find_producer_for_resource(ctx, "VALID_ACCOUNT")
+    if producer is None:
+        _think("FATAL: no producer for VALID_ACCOUNT in TaskGraph")
+        return "FATAL"
+
+    _think(f"Recovery plan: execute '{producer.goal}' to obtain VALID_ACCOUNT")
+
+    # Find a registration entry point on the page
+    reg_link = p.register_link
+    if reg_link:
+        register_url = urljoin(p.url, reg_link.href)
+        _think(f"Page offers registration link: '{reg_link.text}' -> {register_url}")
+
+        ctx.plan = [
+            PlanningNode(
+                goal="navigate_to_register",
+                post_conditions=["REGISTER_PAGE_READY"],
+                motivation=f"Causal recovery: navigate to registration ('{reg_link.text}')",
+            ),
+            PlanningNode(
+                goal="register_account",
+                pre_conditions=["REGISTER_PAGE_READY"],
+                post_conditions=["VALID_ACCOUNT"],
+                motivation="Causal recovery: fill & submit registration to produce VALID_ACCOUNT",
+            ),
+        ]
+        _log_plan(ctx)
+
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id="navigate_to_register", action_name="navigate",
+            params={"url": register_url},
+        ))
+        return "CONTINUE"
+
+    # Check site-map for a known REGISTER state
+    site_map: DirectedGraph = ctx.runtime.site_map
+    if ctx.last_state_hash:
+        path = site_map.shortest_path(ctx.last_state_hash, "REGISTER")
+        if path:
+            _think(f"SiteMap shows REGISTER is {len(path)} hop(s) away — following edges")
+            for edge in path:
+                _log("Action", f"navigate via site-map -> {edge.target_locator}")
+                ctx.runtime.browser.execute(ActionCommand(
+                    goal_id="navigate_sitemap", action_name="navigate",
+                    params={"url": edge.target_locator},
+                ))
+            return "CONTINUE"
+
+    _think("FATAL: no registration entry point found on page or in site-map")
+    return "FATAL"
+
+
+# ---------------------------------------------------------------------------
+# Overlay, DOM Diff, Error Mapping → now in core/overlay.py
+# _dismiss_overlays, _has_visible_overlay, _overlay_has_form_fields,
+# _capture_dom_snapshot, _compute_and_log_diff, _store_error_field_mappings
+# are imported from core.overlay at top of file.
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Error Correction — Minimal Change + Ablation Probing (P33)
+# ---------------------------------------------------------------------------
+
+def _error_correction_loop(
+    ctx: AgentContext,
+    payload: Dict[str, str],
+    origin_hash: str,
+    p: Perception,
+    dom_diff: Optional[DOMDiff],
+) -> Optional[str]:
+    """Apply ErrorCorrectionEngine to fix validation errors.
+
+    Strategy:
+    1. Targeted fix  — only modify fields identified as erroneous
+    2. Ablation probe — one-by-one modification when ambiguous
+    Logs: 'Expected fix: [Field A]; Keeping static: [Fields B, C, D]'
+    """
+    engine = ctx._error_engine
+
+    error_texts: List[str] = []
+    if dom_diff and dom_diff.new_error_texts:
+        error_texts = dom_diff.new_error_texts
+    elif p.error_signals:
+        error_texts = [e.message for e in p.error_signals]
+
+    if not error_texts:
+        return None
+
+    mappings = _store_error_field_mappings(ctx, error_texts, p)
+    correction = engine.diagnose_and_fix(payload, mappings, ctx.generator)
+
+    if correction.strategy == "targeted" and correction.modified_fields:
+        _log("Correction",
+             f"Expected fix: {correction.modified_fields}; "
+             f"Keeping static: {correction.static_fields}")
+        origin = ctx.runtime.site_map.states.get(origin_hash)
+        if origin and origin.url:
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="correction_nav", action_name="navigate",
+                params={"url": origin.url},
+            ))
+            state = ctx.runtime.browser.observe_state()
+            p_fresh = ctx.perceptor.perceive(state)
+            injector = _build_injector(ctx, overlay=correction.corrected_payload)
+            _fill_form_fields(ctx, state, injector)
+            _submit_form(ctx, state)
+            _dismiss_overlays(ctx)
+            error = _detect_validation_error(ctx)
+            if not error:
+                _log("Correction", "Targeted fix succeeded!")
+                return "FORM_SUCCESS"
+            _log("Correction", f"Targeted fix failed: {error}")
+
+    elif correction.strategy == "ablation_needed":
+        _log("Correction", "Ambiguous error — starting ablation probing (one-by-one)")
+        probe_order = engine.ablation_probe_order(payload)
+        origin = ctx.runtime.site_map.states.get(origin_hash)
+        if not origin or not origin.url:
+            return None
+
+        for field_role in probe_order:
+            static = [r for r in payload if r != field_role]
+            _log("Ablation",
+                 f"Expected fix: [{field_role}]; Keeping static: {static}")
+            probe_payload = dict(payload)
+            probe_payload[field_role] = ctx.generator.generate(field_role)
+
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="ablation_nav", action_name="navigate",
+                params={"url": origin.url},
+            ))
+            state = ctx.runtime.browser.observe_state()
+            p_fresh = ctx.perceptor.perceive(state)
+            injector = _build_injector(ctx, overlay=probe_payload)
+            _fill_form_fields(ctx, state, injector)
+            _submit_form(ctx, state)
+            _dismiss_overlays(ctx)
+            error = _detect_validation_error(ctx)
+            if not error:
+                _log("Ablation",
+                     f"Field [{field_role}] was the culprit — ablation fix succeeded!")
+                return "FORM_SUCCESS"
+            _log("Ablation", f"Modifying [{field_role}] didn't help: {error}")
+
+        _log("Ablation", "All fields probed — no single-field fix found")
+
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Bidirectional Consistency — verify data on list page after success (P33)
+# ---------------------------------------------------------------------------
+
+def _verify_bidirectional(
+    ctx: AgentContext, payload: Dict[str, str], form_url: str,
+) -> bool:
+    """After form success, navigate to list page to verify data actually saved.
+
+    Heuristic: list page URL = form URL without /add, /edit, /new suffix,
+    or the parent path.
+    """
+    parsed = urlparse(form_url)
+    path = parsed.path
+
+    list_candidates: List[str] = []
+    for suffix in ("/add", "/edit", "/new", "/create"):
+        if path.endswith(suffix):
+            list_path = path[: -len(suffix)]
+            list_candidates.append(f"{parsed.scheme}://{parsed.netloc}{list_path}")
+
+    parent = path.rsplit("/", 1)[0]
+    if parent and parent != path:
+        list_candidates.append(f"{parsed.scheme}://{parsed.netloc}{parent}")
+
+    if not list_candidates:
+        return True  # can't determine list page
+
+    for list_url in list_candidates:
+        try:
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="verify_list", action_name="navigate",
+                params={"url": list_url},
+            ))
+            state = ctx.runtime.browser.observe_state()
+            page_text = str(state.get("html", "")).lower()
+
+            for role, value in payload.items():
+                if value and len(value) > 3 and value.lower() in page_text:
+                    _log("Verify", f"Bidirectional OK: '{value}' found on {list_url}")
+                    return True
+
+            _log("Verify", f"Bidirectional WARNING: submitted values not found on {list_url}")
+        except Exception:
+            pass
+
+    return False
+
+
+# ---------------------------------------------------------------------------
+# DEAD_END detection & recovery (P33)
+# ---------------------------------------------------------------------------
+
+def _detect_dead_end(ctx: AgentContext) -> bool:
+    """Check if agent is stuck — no new states for 3+ consecutive steps."""
+    site_map_count = len(ctx.runtime.site_map.states)
+    if site_map_count == ctx._last_state_count:
+        ctx._consecutive_no_progress += 1
+    else:
+        ctx._consecutive_no_progress = 0
+        ctx._last_state_count = site_map_count
+    return ctx._consecutive_no_progress >= 3
+
+
+def _recover_from_dead_end(ctx: AgentContext) -> str:
+    """Recover from DEAD_END — go back, refresh, or navigate to known state."""
+    if ctx.last_state_hash:
+        ctx._dead_ends.add(ctx.last_state_hash)
+        sn = ctx.runtime.site_map.states.get(ctx.last_state_hash)
+        if sn:
+            sn.dead_end = True
+        _log("DeadEnd",
+             f"State {ctx.last_state_hash[:8]} marked DEAD_END "
+             f"after {ctx._consecutive_no_progress} steps without progress")
+    ctx._consecutive_no_progress = 0
+
+    browser = ctx.runtime.browser
+
+    # Try browser back
+    if hasattr(browser, 'page'):
+        try:
+            browser.page.go_back()
+            browser.page.wait_for_load_state("networkidle", timeout=5000)
+            _log("DeadEnd", "Recovered via browser back")
+            return "CONTINUE"
+        except Exception:
+            pass
+
+    # Navigate to a known unexplored state
+    site_map: DirectedGraph = ctx.runtime.site_map
+    for uid, sn in site_map.states.items():
+        if uid not in ctx._dead_ends and sn.url and not sn.is_virtual:
+            if _normalize_url(sn.url) not in ctx._visited_links:
+                browser.execute(ActionCommand(
+                    goal_id="deadend_escape", action_name="navigate",
+                    params={"url": sn.url},
+                ))
+                _log("DeadEnd", f"Escaped to unexplored state {uid[:8]}: {sn.url}")
+                return "CONTINUE"
+
+    # Fallback: root URL
+    browser.execute(ActionCommand(
+        goal_id="deadend_root", action_name="navigate",
+        params={"url": ctx.aut_url},
+    ))
+    _log("DeadEnd", "Escaped to AUT root URL")
+    return "CONTINUE"
+
+
+# ---------------------------------------------------------------------------
+# Checkbox & Interactive Control Testing (P33)
+# ---------------------------------------------------------------------------
+
+def _test_single_checkbox(page: Any, cb: Any) -> bool:
+    """Test a single checkbox/radio: toggle, label click, keyboard Space.
+
+    Returns True if the control was successfully tested.
+    """
+    el = page.query_selector(cb.selector)
+    if not el:
+        return False
+
+    is_checked = el.is_checked()
+    is_disabled = False
+    try:
+        is_disabled = el.is_disabled()
+    except Exception:
+        pass
+
+    _log("Checkbox", f"{cb.selector}: default={'checked' if is_checked else 'unchecked'}"
+         f", disabled={is_disabled}")
+
+    if is_disabled:
+        _log("Checkbox", f"{cb.selector} is disabled — verified immutable")
+        return True
+
+    # Toggle test — click → verify → click back → verify restore
+    el.click()
+    page.wait_for_timeout(200)
+    after_first = el.is_checked()
+    _log("Checkbox", f"{cb.selector}: toggle1 {is_checked} → {after_first}")
+
+    el.click()
+    page.wait_for_timeout(200)
+    after_second = el.is_checked()
+    _log("Checkbox", f"{cb.selector}: toggle2 {after_first} → {after_second}")
+
+    if after_second != is_checked:
+        _log("Checkbox",
+             f"WARNING: {cb.selector} state mismatch after double-toggle: "
+             f"expected {is_checked}, got {after_second}")
+
+    # Label click test
+    id_attr = el.get_attribute("id") or ""
+    if id_attr:
+        try:
+            label = page.query_selector(f"label[for='{id_attr}']")
+            if label and label.is_visible():
+                before_label = el.is_checked()
+                label.click()
+                page.wait_for_timeout(200)
+                after_label = el.is_checked()
+                if after_label != before_label:
+                    _log("Checkbox",
+                         f"{cb.selector}: label click toggled "
+                         f"{before_label} → {after_label}")
+                else:
+                    _log("Checkbox",
+                         f"WARNING: {cb.selector} label click had no effect")
+                label.click()
+                page.wait_for_timeout(200)
+        except Exception:
+            pass
+
+    # Keyboard: Tab + Space
+    try:
+        el.focus()
+        page.keyboard.press("Space")
+        page.wait_for_timeout(200)
+        after_space = el.is_checked()
+        _log("Checkbox",
+             f"{cb.selector}: keyboard Space toggled to {after_space}")
+        page.keyboard.press("Space")
+        page.wait_for_timeout(200)
+    except Exception:
+        pass
+
+    return True
+
+
+def _test_select_all(page: Any) -> bool:
+    """Test select-all / group logic checkbox. Returns True if tested."""
+    selectall = page.query_selector(
+        "input[type='checkbox'][name*='select_all'], "
+        "input[type='checkbox'][id*='select_all'], "
+        "input[type='checkbox'][id*='selectAll'], "
+        "input[type='checkbox'].select-all, "
+        "th input[type='checkbox']"
+    )
+    if not selectall or not selectall.is_visible() or selectall.is_disabled():
+        return False
+
+    _log("Checkbox", "Detected select-all checkbox — testing group logic")
+    selectall.click()
+    page.wait_for_timeout(300)
+    all_cbs = page.query_selector_all("input[type='checkbox']")
+    checked = sum(1 for c in all_cbs if c.is_checked())
+    _log("Checkbox", f"After select-all: {checked}/{len(all_cbs)} checked")
+    selectall.click()
+    page.wait_for_timeout(300)
+    checked_after = sum(1 for c in all_cbs if c.is_checked())
+    _log("Checkbox", f"After unselect-all: {checked_after}/{len(all_cbs)} checked")
+    return True
+
+
+def _test_interactive_controls(
+    ctx: AgentContext, p: Perception, state: Dict[str, Any],
+) -> int:
+    """Test checkboxes, radio buttons: toggle, default state, label click, keyboard."""
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return 0
+    page = browser.page
+    tested = 0
+
+    # Collect checkboxes from perception + direct DOM query
+    checkboxes = [ff for ff in p.form_fields if ff.field_type in ("checkbox", "radio")]
+    seen_selectors = {ff.selector for ff in checkboxes}
+
+    try:
+        for el in page.query_selector_all("input[type='checkbox'], input[type='radio']"):
+            id_attr = el.get_attribute("id") or ""
+            name = el.get_attribute("name") or ""
+            sel = f"#{id_attr}" if id_attr else (f"input[name='{name}']" if name else "")
+            if not sel or sel in seen_selectors:
+                continue
+            seen_selectors.add(sel)
+            checkboxes.append(FormField(
+                selector=sel,
+                field_type=el.get_attribute("type") or "checkbox",
+                name=name,
+                semantic_role="CHECKBOX",
+            ))
+    except Exception:
+        pass
+
+    if not checkboxes:
+        return 0
+
+    _log("Checkbox", f"Found {len(checkboxes)} checkbox/radio element(s) to test")
+
+    for cb in checkboxes:
+        try:
+            if _test_single_checkbox(page, cb):
+                tested += 1
+        except Exception as e:
+            _log("Checkbox", f"Error testing {cb.selector}: {e}")
+
+    # Select-all / group logic
+    try:
+        if _test_select_all(page):
+            tested += 1
+    except Exception:
+        pass
+
+    if tested > 0:
+        _log("Checkbox", f"Tested {tested} interactive control(s)")
+
+    return tested
+
+
+# ---------------------------------------------------------------------------
+# Self-Teardown — delete account/company before shutdown (P33)
+# ---------------------------------------------------------------------------
+
+def _self_teardown(ctx: AgentContext) -> None:
+    """Navigate to settings and attempt to delete account/company."""
+    browser = ctx.runtime.browser
+    _log("Teardown", "Attempting self-teardown — looking for delete options")
+
+    for path in ["/settings/general/", "/settings/", "/account/", "/profile/"]:
+        try:
+            url = urljoin(ctx.aut_url, path)
+            browser.execute(ActionCommand(
+                goal_id="teardown_nav", action_name="navigate",
+                params={"url": url},
+            ))
+            state = browser.observe_state()
+            html_lower = str(state.get("html", "")).lower()
+
+            if "delete" not in html_lower:
+                continue
+
+            if not hasattr(browser, 'page'):
+                continue
+            page = browser.page
+
+            for sel in (
+                "a.btn-danger", "button.btn-danger",
+                "a[href*='delete']", "button[data-action='delete']",
+            ):
+                try:
+                    btn = page.query_selector(sel)
+                    if btn and btn.is_visible():
+                        _log("Teardown", f"Found delete button: {sel}")
+                        btn.click()
+                        page.wait_for_timeout(1000)
+                        # Confirm dialog
+                        for confirm_sel in (
+                            ".modal .btn-danger",
+                            ".modal button.btn-warning",
+                            "button[name='confirm']",
+                        ):
+                            try:
+                                confirm = page.query_selector(confirm_sel)
+                                if confirm and confirm.is_visible():
+                                    confirm.click()
+                                    page.wait_for_timeout(1000)
+                                    _log("Teardown", "Account/company deleted")
+                                    return
+                            except Exception:
+                                continue
+                except Exception:
+                    continue
+        except Exception:
+            continue
+
+    _log("Teardown", "Could not find delete option — teardown skipped")
+
+
+# ---------------------------------------------------------------------------
+# The Generic Form Handler — truly page-agnostic
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# ISP validation error detection (_SUCCESS_PHRASES → core/classifiers.py)
+# ---------------------------------------------------------------------------
+
+
+def _detect_validation_error(ctx: AgentContext) -> Optional[str]:
+    """After a form submit, detect validation errors or alerts.
+
+    Returns the error message if found, None otherwise.
+    Only matches actual error indicators — explicitly excludes success/info alerts.
+    """
+    post_state = ctx.runtime.browser.observe_state()
+    post_p = ctx.perceptor.perceive(post_state)
+
+    # Check perception error signals
+    if post_p.error_signals:
+        msg = post_p.error_signals[0].message.lower()
+        if not any(s in msg for s in _SUCCESS_PHRASES):
+            return post_p.error_signals[0].message
+
+    # Check via Playwright for actual error DOM elements (strict selectors)
+    browser = ctx.runtime.browser
+    if hasattr(browser, 'page'):
+        page = browser.page
+        try:
+            # Only look for definitive error indicators
+            alert_el = page.query_selector(
+                ".alert-danger, .has-error, .is-invalid, "
+                ".validation-summary-errors, .invalid-feedback:visible"
+            )
+            if alert_el:
+                text = (alert_el.text_content() or "").strip()[:120].lower()
+                # Exclude success messages that might appear in error-styled containers
+                if text and not any(s in text for s in _SUCCESS_PHRASES):
+                    return text
+        except Exception:
+            pass
+
+    return None
+
+
+def _isp_fill_and_submit(
+    ctx: AgentContext,
+    state: Dict[str, Any],
+    combo: Dict[str, str],
+    p: Perception,
+) -> tuple[bool, Optional[str]]:
+    """Fill the form with a specific ISP combination and submit.
+
+    Returns (got_error, error_message).
+    Uses DOM diff to precisely identify new .is-invalid / aria-invalid / error text.
+    """
+    # DOM snapshot BEFORE fill+submit
+    pre_snapshot = _capture_dom_snapshot(ctx)
+
+    pairs: List[Dict[str, str]] = []
+    filled_selectors: set[str] = set()
+
+    for ff in p.form_fields:
+        if ff.selector in filled_selectors:
+            continue
+        if ff.field_type in ("button", "submit", "hidden", "checkbox", "radio"):
+            continue
+        if ff.semantic_role == "UNKNOWN":
+            continue
+        value = combo.get(ff.semantic_role, "")
+        if not value:
+            continue
+        pair: Dict[str, str] = {"selector": ff.selector, "value": value}
+        if ff.field_type == "select":
+            pair["type"] = "select"
+        pairs.append(pair)
+        filled_selectors.add(ff.selector)
+        _log("Action", f"fill {ff.semantic_role} -> {ff.selector} = '{value[:40]}'")
+
+    if pairs:
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id="isp_fill", action_name="fill_many", params={"pairs": pairs},
+        ))
+
+    # Submit
+    _submit_form(ctx, state)
+
+    # Dismiss any lingering overlays after ISP submit
+    _dismiss_overlays(ctx)
+
+    # DOM snapshot AFTER submit — detect new errors via diff
+    post_snapshot = _capture_dom_snapshot(ctx)
+
+    if pre_snapshot and post_snapshot:
+        diff = _compute_and_log_diff(ctx, pre_snapshot, post_snapshot)
+        if diff.has_new_errors:
+            error_msg = (diff.new_error_texts[0] if diff.new_error_texts
+                         else "Validation error (DOM diff)")
+            # Store error-field mappings in site_map
+            _store_error_field_mappings(ctx, diff.new_error_texts, p)
+            return (True, error_msg)
+        elif diff.is_success:
+            return (False, None)
+
+    # Fallback: use legacy detection
+    error_msg = _detect_validation_error(ctx)
+    return (error_msg is not None, error_msg)
+
+
+# ---------------------------------------------------------------------------
+# _handle_generic_form — extracted helpers
+# ---------------------------------------------------------------------------
+
+def _try_replay(
+    ctx: AgentContext, state: Dict[str, Any],
+    site_map: DirectedGraph, current_hash: Optional[str],
+    state_node: Any,
+) -> Optional[str]:
+    """Try FAST REPLAY or SEMANTIC SIMILARITY REPLAY.
+
+    Returns "CONTINUE" if replay succeeded, None otherwise.
+    """
+    # FAST REPLAY: COMPLETED_STABLE nodes skip testing, reuse historical payload
+    if state_node and state_node.is_completed_stable:
+        _log("Replay", f"Node {current_hash[:8]} is COMPLETED_STABLE — reusing historical success payload")
+        overlay = site_map.lookup_payload(current_hash) if current_hash else None
+        if overlay:
+            _log("Replay", f"Fast-jumping with payload: {sorted(overlay.keys())}")
+            injector = _build_injector(ctx, overlay=overlay)
+            payload = _fill_form_fields(ctx, state, injector)
+            _submit_form(ctx, state)
+            ctx._last_fill_payload = payload
+            ctx._last_fill_hash = current_hash
+            return "CONTINUE"
+        _log("Replay", "No historical payload found — falling through to normal flow")
+
+    # SEMANTIC SIMILARITY REPLAY: find structurally similar COMPLETED_STABLE node
+    if current_hash and state_node and not state_node.is_completed_stable:
+        similar_hash = site_map.find_similar_completed_state(current_hash)
+        if similar_hash:
+            similar_payload = site_map.lookup_payload(similar_hash)
+            if similar_payload:
+                _log("Similarity", f"Node {current_hash[:8]} structurally similar to COMPLETED_STABLE {similar_hash[:8]}")
+                _log("Similarity", f"Replaying payload: {sorted(similar_payload.keys())}")
+                injector = _build_injector(ctx, overlay=similar_payload)
+                payload = _fill_form_fields(ctx, state, injector)
+                _submit_form(ctx, state)
+                ctx._last_fill_payload = payload
+                ctx._last_fill_hash = current_hash
+                return "CONTINUE"
+    return None
+
+
+def _run_isp_negative_testing(
+    ctx: AgentContext, p: Perception,
+    roles_list: List[str], field_types: Dict[str, str],
+    current_hash: Optional[str], state_node: Any,
+    site_map: DirectedGraph, isp_key: str,
+) -> None:
+    """ISP negative testing with Intelligent Input Pruning.
+
+    Tests invalid combinations and records results to the graph.
+    """
+    combos = ctx.generator.get_invalid_combinations(
+        roles_list, max_combinations=4, field_types=field_types,
+    )
+    if not combos:
+        return
+
+    # Log ranking summary
+    high_roles = [r for r in roles_list if ctx.generator.classify_field(r, field_types.get(r, "")) == "high"]
+    low_roles = [r for r in roles_list if ctx.generator.classify_field(r, field_types.get(r, "")) == "low"]
+    if high_roles:
+        _log("ISP-Logic", f"HIGH_POTENTIAL fields: {high_roles} → full ISP combos")
+    if low_roles:
+        _log("ISP-Basic", f"LOW_POTENTIAL fields: {low_roles} → basic edge cases only")
+
+    _log("ISP-Logic", f"Starting negative testing on {len(combos)} combination(s) for roles {roles_list}")
+    negative_results: List[Dict[str, Any]] = []
+    skipped_dedup = 0
+
+    for i, combo in enumerate(combos, 1):
+        if _shutdown_requested:
+            _log("ISP-Logic", "Shutdown requested — aborting negative testing")
+            break
+        tier = combo.pop("_isp_tier", "logic")
+        tag = "ISP-Logic" if tier == "logic" else "ISP-Basic"
+        combo_summary = {k: v[:30] for k, v in combo.items()}
+        _log(tag, f"Testing combination #{i} {combo_summary}...")
+
+        current_state = ctx.runtime.browser.observe_state()
+        current_p = ctx.perceptor.perceive(current_state)
+
+        current_url = _normalize_url(str(current_state.get("url", "")))
+        target_url = _normalize_url(p.url)
+        if current_url != target_url:
+            _log(tag, f"Page changed to {current_url}, navigating back to {p.url}")
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="isp_nav_back", action_name="navigate",
+                params={"url": p.url},
+            ))
+            current_state = ctx.runtime.browser.observe_state()
+            current_p = ctx.perceptor.perceive(current_state)
+
+        got_error, error_msg = _isp_fill_and_submit(ctx, current_state, combo, current_p)
+
+        if got_error:
+            invalidated_role = _find_invalidated_role(combo, ctx.generator, roles_list)
+            if state_node and invalidated_role and error_msg:
+                if state_node.has_seen_error(invalidated_role, error_msg):
+                    _log(tag, f"#{i} SKIPPED (dedup) — same error already seen for {invalidated_role}")
+                    skipped_dedup += 1
+                    continue
+                state_node.record_error(invalidated_role, error_msg)
+
+            _log(tag, f"#{i} PASSED — validation error: '{error_msg}'")
+            negative_results.append({
+                "combo": combo_summary, "error": error_msg,
+                "success": True, "tier": tier,
+            })
+            if current_hash:
+                edge = NavigationEdge(
+                    action_type=f"isp_{tier}",
+                    target_locator=f"ISP_{tier}_{i}",
+                    interaction_payload=combo,
+                )
+                site_map.add_transition(current_hash, current_hash, edge)
+        else:
+            _log(tag, f"#{i} — no validation error detected (unexpected accept)")
+            negative_results.append({
+                "combo": combo_summary, "error": None,
+                "success": False, "tier": tier,
+            })
+
+        _track_coverage(ctx, ctx.runtime.browser.observe_state())
+
+    # Update ISP density on StateNode
+    if state_node:
+        state_node.isp_combos_tested += len(negative_results) + skipped_dedup
+        state_node.isp_errors_caught += sum(1 for r in negative_results if r["success"])
+        state_node.individual_isp_complete = True
+        _log("Saturation", f"Individual ISP complete for node {current_hash[:8] if current_hash else '?'}")
+
+    ctx._isp_tested_states.add(isp_key)
+    ctx._isp_negative_results[isp_key] = negative_results
+    passed = sum(1 for r in negative_results if r["success"])
+    _log("ISP-Logic", f"Negative testing complete: {passed}/{len(negative_results)} caught, {skipped_dedup} skipped (dedup)")
+
+
+def _handle_generic_form(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    """Handle ANY page with form fields — Intelligent Input Pruning strategy.
+
+    Upgrades:
+    - Saturation Tracking: nodes marked COMPLETED_STABLE after all phases done
+    - Fast Replay: COMPLETED_STABLE nodes skip ISP, reuse historical payload
+    - Layered Causal Inference: 3-stage protocol for inter-field constraint testing
+    - Heuristic Ranking: HIGH_POTENTIAL fields get full ISP, LOW_POTENTIAL basic
+    - Error Deduplication: skip already-seen field+error combos
+    - [ISP-Basic] / [ISP-Logic] / [Saturation] / [Replay] / [Causal-Stage-*] tags
+    """
+    site_map: DirectedGraph = ctx.runtime.site_map
+    current_hash = ctx.last_state_hash
+
+    # Determine which roles the form needs
+    roles_present = {ff.semantic_role for ff in p.form_fields
+                     if ff.field_type not in ("button", "submit", "hidden", "checkbox", "radio")
+                     and ff.semantic_role != "UNKNOWN"}
+    _think(f"Form detected. Roles: {sorted(roles_present)}")
+
+    # P5: POST Route Awareness — detect form method and action
+    raw_html = str(state.get("html") or "")
+    post_match = re.search(
+        r'<form[^>]*\bmethod=["\']?post["\']?[^>]*\baction=["\']?([^"\'>\s]+)',
+        raw_html, re.IGNORECASE,
+    ) or re.search(
+        r'<form[^>]*\baction=["\']?([^"\'>\s]+)[^>]*\bmethod=["\']?post',
+        raw_html, re.IGNORECASE,
+    )
+    if post_match:
+        post_route = post_match.group(1)
+        info_gain = len(roles_present)  # more fields → higher information gain
+        _log("P5-POST", f"Detected POST route: {post_route} | fields={info_gain} | info_gain=HIGH" if info_gain >= 3 else f"Detected POST route: {post_route} | fields={info_gain} | info_gain=LOW")
+
+    # Build field_type mapping for heuristic ranking
+    field_types: Dict[str, str] = {}
+    for ff in p.form_fields:
+        if ff.semantic_role != "UNKNOWN" and ff.semantic_role not in field_types:
+            field_types[ff.semantic_role] = ff.field_type
+
+    # Get the StateNode for saturation + dedup
+    state_node = site_map.states.get(current_hash) if current_hash else None
+
+    # ===================================================================
+    # FAST REPLAY / SEMANTIC SIMILARITY — extracted to _try_replay()
+    # ===================================================================
+    replay_result = _try_replay(ctx, state, site_map, current_hash, state_node)
+    if replay_result:
+        return replay_result
+
+    # --- Step 1: Check graph memory ---
+    overlay: Dict[str, str] = {}
+    if current_hash:
+        historical = site_map.lookup_payload(current_hash)
+        if historical:
+            _log("Memory", f"Found historical success path in DirectedGraph, reusing payload for {sorted(historical.keys())}")
+            overlay = historical
+
+    # --- Step 2: Seed ResourcePool if not already ---
+    _seed_resources(ctx)
+
+    # --- Step 3: ISP negative testing with Intelligent Input Pruning ---
+    roles_list = sorted(roles_present)
+    isp_key = current_hash or _normalize_url(p.url)
+
+    if not overlay and isp_key not in ctx._isp_tested_states and roles_list:
+        _run_isp_negative_testing(
+            ctx, p, roles_list, field_types, current_hash,
+            state_node, site_map, isp_key,
+        )
+
+        _log("Memory", "All negative cases tested, proceeding to valid jump.")
+
+        # Dismiss any lingering overlays from ISP testing
+        _dismiss_overlays(ctx)
+
+        # Navigate back for valid submission
+        current_state = ctx.runtime.browser.observe_state()
+        current_url = _normalize_url(str(current_state.get("url", "")))
+        target_url = _normalize_url(p.url)
+        if current_url != target_url:
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="isp_return", action_name="navigate",
+                params={"url": p.url},
+            ))
+        state = ctx.runtime.browser.observe_state()
+        p = ctx.perceptor.perceive(state)
+
+    # --- Step 4: Build plan for valid submission ---
+    ctx.plan = [
+        PlanningNode(
+            goal="fill_form",
+            pre_conditions=list(roles_present),
+            post_conditions=["FORM_FILLED"],
+            motivation=f"Form with roles {sorted(roles_present)} — valid submission",
+        ),
+        PlanningNode(
+            goal="submit_form",
+            pre_conditions=["FORM_FILLED"],
+            post_conditions=["SUBMITTED"],
+            motivation="Submit form with valid data",
+        ),
+    ]
+    _log_plan(ctx)
+
+    # --- Step 5: Fill + Submit with valid data ---
+    # Capture DOM snapshot BEFORE submit for diff analysis (P33)
+    ctx._pre_submit_snapshot = _capture_dom_snapshot(ctx)
+
+    injector = _build_injector(ctx, overlay=overlay)
+    payload = _fill_form_fields(ctx, state, injector)
+    _submit_form(ctx, state)
+
+    # --- Step 5b: Test interactive controls (P33: checkboxes, radio, select-all, keyboard) ---
+    _test_interactive_controls(ctx, p, state)
+
+    # --- Step 6: Record context for graph memory recording ---
+    ctx._last_fill_payload = payload
+    ctx._last_fill_hash = current_hash
+
+    return "CONTINUE"
+
+
+def _find_invalidated_role(
+    combo: Dict[str, str], generator: SyntheticDataGenerator, roles: list[str],
+) -> Optional[str]:
+    """Identify which role was invalidated in a given combo (single-role invalidation)."""
+    for r in roles:
+        valid_values = generator.get_valid_set(r)
+        combo_val = combo.get(r, "")
+        if valid_values and combo_val not in valid_values:
+            return r
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Success-Driven Adversarial Analysis
+# ---------------------------------------------------------------------------
+
+def _test_adversarial_combos(
+    ctx: AgentContext, combos: List[Dict[str, str]],
+    origin_hash: str, origin_state: Any, state_node: Any,
+    site_map: DirectedGraph, tag_prefix: str, action_type: str,
+) -> None:
+    """Test a list of adversarial/causal combos against the origin page.
+
+    Shared logic for both success-driven adversarial variants and
+    causal inference Stage 3 combos.
+    """
+    if origin_state:
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id=f"{action_type}_nav", action_name="navigate",
+            params={"url": origin_state.url},
+        ))
+
+    for i, combo in enumerate(combos, 1):
+        if _shutdown_requested:
+            _log(tag_prefix, f"Shutdown requested — aborting {action_type} testing")
+            break
+
+        combo.pop("_isp_tier", None)
+        constraint_desc = combo.pop("_causal_constraint", "")
+        combo_summary = {k: v[:30] for k, v in combo.items()}
+        suffix = f" [{constraint_desc}]" if constraint_desc else ""
+        _log(tag_prefix, f"{action_type.capitalize()} combo #{i}{suffix}: {combo_summary}")
+
+        current_state = ctx.runtime.browser.observe_state()
+        current_p_fresh = ctx.perceptor.perceive(current_state)
+
+        current_url = _normalize_url(str(current_state.get("url", "")))
+        if origin_state and current_url != _normalize_url(origin_state.url):
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id=f"{action_type}_return", action_name="navigate",
+                params={"url": origin_state.url},
+            ))
+            current_state = ctx.runtime.browser.observe_state()
+            current_p_fresh = ctx.perceptor.perceive(current_state)
+
+        got_error, error_msg = _isp_fill_and_submit(ctx, current_state, combo, current_p_fresh)
+
+        if got_error:
+            _log(tag_prefix, f"#{i} CAUGHT: '{error_msg}'")
+            if origin_hash:
+                edge = NavigationEdge(
+                    action_type=f"isp_{action_type}",
+                    target_locator=f"ISP_{action_type}_{i}",
+                    interaction_payload=combo,
+                )
+                site_map.add_transition(origin_hash, origin_hash, edge)
+            if state_node:
+                state_node.isp_errors_caught += 1
+        else:
+            _log(tag_prefix, f"#{i} — accepted (no validation error)")
+
+        if state_node:
+            state_node.isp_combos_tested += 1
+
+        _track_coverage(ctx, ctx.runtime.browser.observe_state())
+
+
+def _run_adversarial_variants(
+    ctx: AgentContext, success_payload: Dict[str, str],
+    origin_hash: str, current_p: Perception,
+) -> None:
+    """After a valid submission succeeds, generate adversarial variants
+    and run Layered Causal Inference Protocol.
+    """
+    site_map: DirectedGraph = ctx.runtime.site_map
+    state_node = site_map.states.get(origin_hash)
+    origin_state = site_map.states.get(origin_hash)
+
+    # === Adversarial variants (success-driven) ===
+    variants = ctx.generator.generate_adversarial_variants(success_payload)
+    if variants:
+        _log("ISP-Logic", f"Success-driven analysis: {len(variants)} adversarial variant(s)")
+        _test_adversarial_combos(
+            ctx, variants, origin_hash, origin_state, state_node,
+            site_map, "ISP-Logic", "adversarial",
+        )
+
+    # === Layered Causal Inference Protocol (3 stages) ===
+    field_roles = sorted(success_payload.keys())
+    if len(field_roles) >= 2:
+        pairs = ctx.generator.causal_stage1_perception(field_roles)
+        if pairs:
+            _log("Causal-Stage-1", f"Relational Perception: found {len(pairs)} pair(s): {pairs}")
+
+            constraints = ctx.generator.causal_stage2_constraints(pairs)
+            _log("Causal-Stage-2", f"Constraint Modeling: {len(constraints)} constraint(s): "
+                 f"{[c['constraint_type'] for c in constraints]}")
+
+            if state_node:
+                state_node.inferred_constraints = list(constraints)
+                _log("Causal-Stage-2", f"Stored {len(constraints)} constraint(s) on node {origin_hash[:8]}")
+
+            causal_combos = ctx.generator.causal_stage3_adversarial(constraints, success_payload)
+            if causal_combos:
+                _log("Causal-Stage-3", f"Generated {len(causal_combos)} causal adversarial combo(s)")
+                _test_adversarial_combos(
+                    ctx, causal_combos, origin_hash, origin_state, state_node,
+                    site_map, "Causal-Stage-3", "causal",
+                )
+            else:
+                _log("Causal-Stage-3", "No causal adversarial combos generated")
+        else:
+            _log("Causal-Stage-1", "No relational pairs detected in field roles")
+
+    # Mark causal ISP complete
+    if state_node:
+        state_node.causal_isp_complete = True
+        _log("Saturation", f"causal_isp_complete=True for node {origin_hash[:8]}")
+        if state_node.is_completed_stable:
+            _log("Saturation",
+                 f"All test phases complete for node {origin_hash[:8]} — COMPLETED_STABLE")
+
+
+# ---------------------------------------------------------------------------
+# Post-submit processing — unified, zero goal branching
+# ---------------------------------------------------------------------------
+
+def _check_post_submit(ctx: AgentContext, p: Perception) -> str:
+    """After a form was submitted, check results purely by state transition
+    and error/success signals.  No goal inference, no page-type branching.
+
+    P33 enhancements:
+    - DOM diff (before/after) for precise error detection
+    - Error Correction Engine (minimal change / ablation)
+    - Bidirectional consistency verification after success
+
+    Returns: "FORM_SUCCESS" | "CONTINUE" | "NEED_RECOVERY"
+    """
+    payload = ctx._last_fill_payload
+    old_hash = ctx._last_fill_hash
+    new_hash = ctx.last_state_hash
+    state_changed = old_hash is not None and new_hash != old_hash
+
+    # --- DOM Diff analysis (P33) ---
+    dom_diff: Optional[DOMDiff] = None
+    post_snapshot = _capture_dom_snapshot(ctx)
+    pre_snapshot = ctx._pre_submit_snapshot
+    if pre_snapshot and post_snapshot:
+        dom_diff = _compute_and_log_diff(ctx, pre_snapshot, post_snapshot)
+    ctx._pre_submit_snapshot = None  # reset
+
+    # --- Check errors (perception + DOM diff) ---
+    has_error = p.has_errors or (dom_diff is not None and dom_diff.is_failure)
+    if has_error:
+        result = _handle_post_submit_error(ctx, p, payload, old_hash, dom_diff)
+        ctx._last_fill_payload = None
+        ctx._last_fill_hash = None
+        return result
+
+    # --- Success: state transitioned or success signals or DOM diff success ---
+    if state_changed or p.is_success or (dom_diff is not None and dom_diff.is_success):
+        result = _handle_post_submit_success(
+            ctx, p, payload, old_hash, new_hash, state_changed, dom_diff,
+        )
+        ctx._last_fill_payload = None
+        ctx._last_fill_hash = None
+        return result
+
+    # --- No error, no clear success — continue ---
+    _think("Post-submit: no error, no state transition — continuing")
+    ctx._last_fill_payload = None
+    ctx._last_fill_hash = None
+    return "CONTINUE"
+
+
+def _handle_post_submit_error(
+    ctx: AgentContext, p: Perception,
+    payload: Optional[Dict[str, str]], old_hash: Optional[str],
+    dom_diff: Optional[DOMDiff],
+) -> str:
+    """Handle post-submit error path: error correction, credential marking."""
+    error = p.error_signals[0] if p.error_signals else None
+    error_msg = (
+        error.message if error
+        else (dom_diff.new_error_texts[0] if dom_diff and dom_diff.new_error_texts
+              else "unknown error")
+    )
+    _think(f"Post-submit error: '{error_msg}' (type={error.error_type if error else 'dom_diff'})")
+
+    if payload and old_hash:
+        fix_result = _error_correction_loop(ctx, payload, old_hash, p, dom_diff)
+        if fix_result == "FORM_SUCCESS":
+            return "FORM_SUCCESS"
+
+    if payload and "ACCOUNT" in payload and "PASSWORD" in payload:
+        ctx.cred_store.mark_failed(ctx.aut_name, payload["ACCOUNT"])
+        _think(f"Marked credential '{payload['ACCOUNT']}' as FAILED")
+        return "NEED_RECOVERY"
+    return "CONTINUE"
+
+
+def _handle_post_submit_success(
+    ctx: AgentContext, p: Perception,
+    payload: Optional[Dict[str, str]],
+    old_hash: Optional[str], new_hash: Optional[str],
+    state_changed: bool, dom_diff: Optional[DOMDiff],
+) -> str:
+    """Handle post-submit success path: graph recording, verification,
+    adversarial analysis, credential persistence."""
+    _think(f"Post-submit success: state_changed={state_changed}, "
+           f"success_signals={p.success_signals}, dom_diff_ok={dom_diff.is_success if dom_diff else 'N/A'}")
+
+    site_map: DirectedGraph = ctx.runtime.site_map
+    if payload and old_hash and new_hash and state_changed:
+        site_map.record_payload(old_hash, new_hash, payload)
+        _log("Memory", f"Recorded payload on edge {old_hash[:8]}→{new_hash[:8]}: {sorted(payload.keys())}")
+        _persist_graph(ctx)
+
+    if old_hash:
+        origin_node = site_map.states.get(old_hash)
+        if origin_node and not origin_node.success_captured:
+            origin_node.success_captured = True
+            _log("Saturation", f"success_captured=True for node {old_hash[:8]}")
+
+    if payload and old_hash and not _shutdown_requested:
+        origin_node = site_map.states.get(old_hash)
+        if origin_node and origin_node.url:
+            _verify_bidirectional(ctx, payload, origin_node.url)
+
+    if payload and old_hash and not _shutdown_requested:
+        _run_adversarial_variants(ctx, payload, old_hash, p)
+
+    if payload and "ACCOUNT" in payload and "PASSWORD" in payload:
+        username = payload["ACCOUNT"]
+        password = payload["PASSWORD"]
+        form_url = ""
+        if old_hash:
+            origin_sn = site_map.states.get(old_hash)
+            if origin_sn:
+                form_url = origin_sn.url or ""
+        origin = "registration" if "/register" in form_url.lower() else "login"
+        ctx.cred_store.add(ctx.aut_name, username, password)
+        ctx.cred_store.mark_verified(
+            ctx.aut_name, username,
+            verified_url=p.url,
+            origin=origin,
+        )
+        ctx.runtime.resource_pool.add(
+            Resource(type="VALID_ACCOUNT", value={"username": username})
+        )
+        _think(f"Credential verified and stored: {username} (origin={origin}, url={p.url})")
+
+    return "FORM_SUCCESS"
+
+
+# ---------------------------------------------------------------------------
+# Navigation handlers
+# ---------------------------------------------------------------------------
+
+def _handle_navigate_to_login(ctx: AgentContext, p: Perception) -> str:
+    link = p.login_link
+    assert link is not None
+    nav_url = urljoin(p.url, link.href)
+    _think(f"Not on a form page. Found login link: '{link.text}'")
+    _log("Decision", f"Navigate -> {nav_url}")
+
+    ctx.plan = [PlanningNode(goal="navigate_to_login", motivation=f"Page has login link '{link.text}'")]
+    _log_plan(ctx)
+
+    ctx.runtime.browser.execute(ActionCommand(
+        goal_id="navigate_to_login", action_name="navigate", params={"url": nav_url},
+    ))
+    return "CONTINUE"
+
+
+def _handle_fallback(ctx: AgentContext, p: Perception) -> str:
+    fallback_url = urljoin(ctx.aut_url, "/login")
+    _think(f"Unknown page type ({p.page_type.value}). No form or login link detected.")
+    _log("Decision", f"Fallback navigate -> {fallback_url}")
+
+    ctx.plan = [PlanningNode(goal="fallback_login", motivation="No form or login link found, try /login")]
+    _log_plan(ctx)
+
+    ctx.runtime.browser.execute(ActionCommand(
+        goal_id="fallback", action_name="navigate", params={"url": fallback_url},
+    ))
+    return "CONTINUE"
+
+
+# ---------------------------------------------------------------------------
+# Exploration — visit unvisited navigation links to build coverage
+# (URL normalization, form fingerprint, skip patterns → core/classifiers.py)
+# ---------------------------------------------------------------------------
+
+def _handle_exploration(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    """Navigate to an unvisited link on the current page.
+
+    Returns "CONTINUE" if navigated somewhere new, "DONE" if exhausted.
+    """
+    aut_origin = urlparse(ctx.aut_url).netloc  # e.g. "localhost:3001"
+
+    # Filter and sort links: prefer navigation, skip logout & external
+    for link in p.links:
+        combined = f"{link.href} {link.text}".lower()
+        if any(pat in combined for pat in _SKIP_LINK_PATTERNS):
+            continue
+        full_url = urljoin(p.url, link.href)
+        # P36: Convert webcal:// to http:// so feed URLs are reachable
+        if full_url.startswith("webcal://"):
+            full_url = "http://" + full_url[len("webcal://"):]
+        # Skip external links
+        if urlparse(full_url).netloc != aut_origin:
+            continue
+        normalized = _normalize_url(full_url)
+        if normalized in ctx._visited_links:
+            continue
+
+        # P33: Nav dedup — skip if this nav element was already EXPLORED
+        nav_key = f"{_normalize_url(p.url)}|{link.href}"
+        if nav_key in ctx._explored_nav:
+            continue
+
+        ctx._visited_links.add(normalized)
+        ctx._explored_nav.add(nav_key)
+        # Motivation Labels: classify the link's CRUD intent
+        link_intent = _classify_crud_intent(link.text, "a", full_url)
+        intent_val = link_intent.value if hasattr(link_intent, 'value') else link_intent
+        intent_prefix = f"[{intent_val}] " if link_intent != CRUDIntent.UNKNOWN else ""
+        _log("Explore", f"Navigate -> {full_url} ('{link.text}') [marked EXPLORED]")
+        ctx.plan = [PlanningNode(goal="explore_link", motivation=f"{intent_prefix}Visit unvisited link '{link.text}'")]
+        _log_plan(ctx)
+
+        # Mark the <a> element as interacted in the graph
+        site_map: DirectedGraph = ctx.runtime.site_map
+        if ctx.last_state_hash:
+            site_map.mark_element_interacted(ctx.last_state_hash, f"a[href=\"{link.href}\"]")
+
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id="explore", action_name="navigate", params={"url": full_url},
+        ))
+        return "CONTINUE"
+
+    # No unvisited links on this page — check site-map for unexplored states
+    site_map: DirectedGraph = ctx.runtime.site_map
+    for ui_hash, sn in site_map.states.items():
+        if sn.url and _normalize_url(sn.url) not in ctx._visited_links:
+            ctx._visited_links.add(_normalize_url(sn.url))
+            _log("Explore", f"Navigate via site-map -> {sn.url}")
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="explore_sitemap", action_name="navigate", params={"url": sn.url},
+            ))
+            return "CONTINUE"
+
+    _think("All reachable links have been visited — exploration complete")
+    return "DONE"
+
+
+# ---------------------------------------------------------------------------
+# Dynamic mounting detection — probe hover to discover hidden menus
+# ---------------------------------------------------------------------------
+
+_HOVER_PROBE_TAGS = {"div", "span", "li", "nav", "ul"}
+_HOVER_PROBE_SELECTORS_TRIED: set = set()  # global dedup for hover probing
+
+
+def _probe_dynamic_elements(ctx: AgentContext, state: Dict[str, Any]) -> int:
+    """Hover over container elements (div/span/nav/li) to discover dynamically
+    mounted menus or dropdowns. Returns count of newly discovered elements."""
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return 0
+
+    page = browser.page
+    raw_html = str(state.get("html") or "")
+    current_url = str(state.get("url") or "")
+
+    # Find hoverable container elements with text (potential menu triggers)
+    candidates = ctx.viewport.get_actionable_elements(raw_html, required_resources=[])
+    hover_targets = []
+    for c in candidates:
+        tag = c.get("tag", "").lower()
+        selector = c.get("selector", "")
+        text = c.get("text", "").strip()
+        if not selector or not text:
+            continue
+        # Only probe elements that could be menu triggers
+        if tag in _HOVER_PROBE_TAGS or "dropdown" in selector.lower() or "menu" in selector.lower():
+            dedup_key = f"{current_url}|{selector}"
+            if dedup_key not in _HOVER_PROBE_SELECTORS_TRIED:
+                hover_targets.append(selector)
+                _HOVER_PROBE_SELECTORS_TRIED.add(dedup_key)
+
+    if not hover_targets:
+        return 0
+
+    # Get pre-hover element count
+    pre_elements = set()
+    pre_candidates = ctx.viewport.get_actionable_elements(raw_html, required_resources=[])
+    for c in pre_candidates:
+        if c.get("selector"):
+            pre_elements.add(c["selector"])
+
+    new_elements_found = 0
+    # Probe up to 5 hover targets per page visit to avoid slowdown
+    for selector in hover_targets[:5]:
+        try:
+            browser.execute(ActionCommand(
+                goal_id="probe_hover", action_name="hover", params={"selector": selector},
+            ))
+            # Re-read DOM after hover
+            post_html = page.content()
+            post_candidates = ctx.viewport.get_actionable_elements(post_html, required_resources=[])
+            post_selectors = {c["selector"] for c in post_candidates if c.get("selector")}
+            newly_visible = post_selectors - pre_elements
+            if newly_visible:
+                _log("Hover", f"Hover on '{selector}' revealed {len(newly_visible)} new element(s)")
+                new_elements_found += len(newly_visible)
+                pre_elements.update(newly_visible)
+        except Exception:
+            pass
+
+    return new_elements_found
+
+
+# ---------------------------------------------------------------------------
+# CRUD classifier → now in core/classifiers.py
+# _classify_crud_intent, _normalize_url, _form_fingerprint,
+# _CREATE/_READ/_UPDATE/_DELETE_PATTERNS, _CRUD_ACTION_PATTERNS,
+# _SKIP_LINK_PATTERNS, _SKIP_ELEMENT_PATTERNS, _NOISE_QUERY_PARAMS,
+# _SUCCESS_PHRASES, _SAVE_BUTTON_SELECTORS, _SAVE_BUTTON_TEXT_PATTERNS
+# are imported from core.classifiers at top of file.
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Element registration — register all interactive elements on each page
+# ---------------------------------------------------------------------------
+
+def _register_page_elements(ctx: AgentContext, state: Dict[str, Any]) -> None:
+    """Extract all interactive elements from the current page and register
+    them to the DirectedGraph under the current state.
+    Also probes for dynamically mounted elements via hover."""
+    site_map: DirectedGraph = ctx.runtime.site_map
+    ui_hash = ctx.last_state_hash
+    if not ui_hash or ui_hash not in site_map.states:
+        return
+
+    # Probe hover for dynamic elements first
+    new_from_hover = _probe_dynamic_elements(ctx, state)
+    if new_from_hover > 0:
+        # Re-read state after hover probing may have revealed new elements
+        state = ctx.runtime.browser.observe_state()
+
+    raw_html = str(state.get("html") or "")
+    candidates = ctx.viewport.get_actionable_elements(raw_html, required_resources=[])
+
+    elements: List[InteractiveElement] = []
+    for c in candidates:
+        tag = c.get("tag", "")
+        selector = c.get("selector", "")
+        if not selector:
+            continue
+        # Classify element type
+        if tag == "a":
+            etype = "link"
+        elif tag in ("button",) or c.get("type", "") in ("submit", "button"):
+            etype = "button"
+        elif tag == "select":
+            etype = "select"
+        elif tag in ("input", "textarea"):
+            etype = "input"
+        else:
+            etype = tag
+
+        text = c.get("text", "")[:80]  # limit text length
+        intent = _classify_crud_intent(text, tag, _normalize_url(str(state.get("url", ""))))
+        elements.append(InteractiveElement(
+            selector=selector,
+            tag=tag,
+            text=text,
+            element_type=etype,
+            semantic_role=c.get("aria_label", "") or c.get("name", "") or "UNKNOWN",
+            crud_intent=intent,
+        ))
+
+    if elements:
+        site_map.register_elements(ui_hash, elements)
+        _log("Elements", f"Registered {len(elements)} interactive elements on {ui_hash[:8]}")
+
+
+# ---------------------------------------------------------------------------
+# P1: Modal Form-Filler — fill+submit modals opened by idle clicks
+# ---------------------------------------------------------------------------
+
+def _idle_fill_modal_if_present(ctx: AgentContext) -> bool:
+    """After an idle click opens a modal with form fields, fill and submit it.
+
+    This addresses bottleneck B1: the agent clicks "New absence" but never
+    fills the resulting modal (#leave_type, #from, #to, #leave_reason).
+
+    Returns True if a modal form was detected and processed.
+    """
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return False
+    page = browser.page
+
+    # Give the modal time to animate in
+    page.wait_for_timeout(400)
+
+    # Check if a modal with form fields appeared
+    if not _overlay_has_form_fields(page):
+        return False
+
+    _log("P1-Modal", "Modal with form fields detected after idle click — filling")
+
+    # Re-perceive the page state (now with modal visible)
+    state = ctx.runtime.browser.observe_state()
+    perception = ctx.perceptor.perceive(state)
+
+    # Check if this modal form was already filled (dedup).
+    # Use a "MODAL|" prefix so that modal forms are in a separate dedup
+    # namespace from the main page forms filled by _reason_and_act.
+    form_dedup_key = f"MODAL|{_normalize_url(perception.url)}|{_form_fingerprint(perception)}"
+    if form_dedup_key in ctx._filled_states:
+        _log("P1-Modal", f"Modal form already filled (fingerprint match) — dismissing")
+        _dismiss_overlays(ctx, force_dismiss=True)
+        return False
+
+    ctx._filled_states.add(form_dedup_key)
+
+    # Use _handle_generic_form to fill and submit
+    result = _handle_generic_form(ctx, perception, state)
+    _log("P1-Modal", f"Modal form handling result: {result}")
+
+    # Dismiss modal if still open after form submission
+    _dismiss_overlays(ctx, force_dismiss=True)
+
+    return True
+
+
+# ---------------------------------------------------------------------------
+# P2: Save-Button Affinity — click Save after idle interactions
+# (_SAVE_BUTTON_SELECTORS, _SAVE_BUTTON_TEXT_PATTERNS → core/classifiers.py)
+# ---------------------------------------------------------------------------
+
+
+def _idle_click_save_if_present(ctx: AgentContext, uid: str) -> bool:
+    """After idle interaction (toggle/checkbox/select), look for a Save button
+    on the current page and click it.  Returns True if a save button was found
+    and clicked."""
+    browser = ctx.runtime.browser
+    if not hasattr(browser, 'page'):
+        return False
+    page = browser.page
+    site_map: DirectedGraph = ctx.runtime.site_map
+
+    # Try known save-button selectors first
+    for sel in _SAVE_BUTTON_SELECTORS:
+        try:
+            btn = page.query_selector(sel)
+            if btn and btn.is_visible():
+                _log("P2-Save", f"Clicking save button: {sel}")
+                btn.click()
+                page.wait_for_timeout(500)
+                site_map.mark_element_interacted(uid, sel)
+                _track_coverage(ctx, ctx.runtime.browser.observe_state())
+                return True
+        except Exception:
+            continue
+
+    # Fallback: find any visible button with save-like text
+    try:
+        buttons = page.query_selector_all("button, input[type='submit']")
+        for btn in buttons:
+            if not btn.is_visible():
+                continue
+            btn_text = (btn.text_content() or "").strip()
+            if _SAVE_BUTTON_TEXT_PATTERNS.search(btn_text):
+                _log("P2-Save", f"Clicking save button by text: '{btn_text}'")
+                btn.click()
+                page.wait_for_timeout(500)
+                _track_coverage(ctx, ctx.runtime.browser.observe_state())
+                return True
+    except Exception:
+        pass
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Idle strategy — interact with unvisited elements for coverage
+# (_SKIP_ELEMENT_PATTERNS, _CRUD_ACTION_PATTERNS → core/classifiers.py)
+# ---------------------------------------------------------------------------
+
+
+def _filter_idle_elements(
+    ctx: AgentContext,
+    site_map: DirectedGraph,
+    all_uninteracted: List[tuple],
+) -> List[tuple]:
+    """Filter out logout-like, virtual, and already-interacted elements."""
+    filtered = []
+    for uid, el in all_uninteracted:
+        if any(pat in f"{el.text} {el.selector}".lower() for pat in _SKIP_ELEMENT_PATTERNS):
+            site_map.mark_element_interacted(uid, el.selector)
+            continue
+        sn = site_map.states.get(uid)
+        if not sn or not sn.url:
+            site_map.mark_element_interacted(uid, el.selector)
+            continue
+        if sn.is_virtual:
+            site_map.mark_element_interacted(uid, el.selector)
+            continue
+        dedup_key = f"{_normalize_url(sn.url)}|{el.selector}"
+        if dedup_key in ctx._interacted_url_selectors:
+            site_map.mark_element_interacted(uid, el.selector)
+            continue
+        filtered.append((uid, el))
+    return filtered
+
+
+def _idle_element_sort_key(item: tuple) -> tuple:
+    """Sort key for idle strategy element prioritization."""
+    _, el = item
+    api_score = 0 if el.triggered_api_requests else 1
+    combined_text = f"{el.text} {el.selector}"
+    crud_score = 0 if _CRUD_ACTION_PATTERNS.search(combined_text) else 1
+    sel_lower = el.selector.lower()
+    is_checkbox = "checkbox" in sel_lower or "toggle" in sel_lower or "switch" in sel_lower
+    is_select = el.element_type == "select"
+    if is_checkbox or is_select:
+        type_priority_val = 0
+    else:
+        type_priority = {"button": 1, "input": 2, "textarea": 2, "link": 3}
+        type_priority_val = type_priority.get(el.element_type, 4)
+    return (api_score, crud_score, type_priority_val)
+
+
+def _idle_process_api_side_effects(
+    ctx: AgentContext, site_map: DirectedGraph,
+    uid: str, element: Any, result: Any,
+) -> None:
+    """Process network side-effects (API calls) after an idle interaction."""
+    api_requests = result.extra.get("api_requests", [])
+    url_changed = result.extra.get("url_changed", False)
+
+    if not api_requests:
+        return
+
+    _log("Network", f"Click triggered {len(api_requests)} API call(s)")
+    for cr in api_requests:
+        _log("Network", f"  {cr.method} {cr.url} -> status={cr.status} failed={cr.failed}")
+
+    site_map.mark_element_api_triggered(uid, element.selector, len(api_requests))
+
+    if not url_changed:
+        api_urls = [cr.url for cr in api_requests]
+        virtual_hash = site_map.add_virtual_state(uid, element.selector, api_urls)
+        _log("SiteMap", f"Virtual state {virtual_hash[:16]} created for API-only action")
+
+
+def _handle_idle_strategy(ctx: AgentContext) -> str:
+    """When all links are explored, interact with unvisited elements
+    to increase code coverage.
+
+    Strategy:
+    1. Get all uninteracted elements across the graph
+    2. Prioritize elements that previously triggered API requests
+    3. Then: buttons > non-link elements > links  (buttons often
+       trigger new server-side logic = higher coverage potential)
+    4. Navigate to the page that owns the element
+    5. Click/interact with the element
+    6. Monitor network side-effects → create virtual state nodes
+    7. Mark as interacted and observe result
+
+    Returns "CONTINUE" if interacted, "DONE" if nothing left.
+    """
+    site_map: DirectedGraph = ctx.runtime.site_map
+    all_uninteracted = site_map.get_all_uninteracted()
+
+    if not all_uninteracted:
+        _think("Idle strategy: no uninteracted elements remain — truly done")
+        return "DONE"
+
+    filtered = _filter_idle_elements(ctx, site_map, all_uninteracted)
+
+    if not filtered:
+        _think("Idle strategy: all remaining elements already handled — done")
+        return "DONE"
+
+    filtered.sort(key=_idle_element_sort_key)
+
+    uid, element = filtered[0]
+    state_node = site_map.states.get(uid)
+
+    # --- P7: Defer destructive actions during growth phase ---
+    if not ctx._destruction_phase and element.crud_intent == CRUDIntent.DELETE:
+        ctx._deferred_destructive.append({
+            "uid": uid,
+            "selector": element.selector,
+            "text": element.text,
+            "url": state_node.url,
+        })
+        site_map.mark_element_interacted(uid, element.selector)
+        dedup_key = f"{_normalize_url(state_node.url)}|{element.selector}"
+        ctx._interacted_url_selectors.add(dedup_key)
+        _log("P7-Defer", f"Deferred destructive action: '{element.text}' on {state_node.url}")
+        return "CONTINUE"  # skip execution, try next element
+
+    # Track by URL+selector so we never repeat
+    dedup_key = f"{_normalize_url(state_node.url)}|{element.selector}"
+    ctx._interacted_url_selectors.add(dedup_key)
+    site_map.mark_element_interacted(uid, element.selector)
+
+    # Motivation Labels: prefix with CRUD intent
+    intent_label = ""
+    if element.crud_intent and element.crud_intent != CRUDIntent.UNKNOWN:
+        intent_val = element.crud_intent.value if hasattr(element.crud_intent, 'value') else element.crud_intent
+        intent_label = f"[{intent_val}] "
+
+    motivation = (
+        f"{intent_label}Idle strategy: interact with <{element.tag}> '{element.text}' "
+        f"(type={element.element_type}) on {state_node.url} — "
+        f"potential untested code path"
+    )
+    if element.triggered_api_requests:
+        motivation += f" [prev API triggers: {element.api_request_count}]"
+    _think(motivation)
+
+    ctx.plan = [PlanningNode(
+        goal="idle_interact",
+        motivation=motivation,
+    )]
+    _log_plan(ctx)
+
+    # Navigate to the page if not already there
+    current_url = _normalize_url(ctx.runtime.browser.observe_state().get("url", ""))
+    target_url = _normalize_url(state_node.url)
+    if current_url != target_url:
+        _log("Action", f"Navigate to {state_node.url} for idle interaction")
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id="idle_nav", action_name="navigate", params={"url": state_node.url},
+        ))
+
+    # Interact with the element — capture network side-effects
+    _log("Action", f"Click {element.selector} ('{element.text}')")
+    result = ctx.runtime.browser.execute(ActionCommand(
+        goal_id="idle_interact", action_name="click", params={"selector": element.selector},
+    ))
+
+    # --- P2: Save-Button Affinity ---
+    # After any non-link idle interaction, look for a Save/Submit button
+    # on the same page and click it to persist the change server-side.
+    # Buttons (e.g. "Import holidays"), checkboxes, selects, and inputs
+    # all benefit from an explicit save afterward.
+    if element.element_type != "link":
+        _idle_click_save_if_present(ctx, uid)
+
+    # --- P1: Modal Form-Filler ---
+    if element.element_type == "button":
+        _idle_fill_modal_if_present(ctx)
+
+    # --- Action-Network Side Effects ---
+    _idle_process_api_side_effects(ctx, site_map, uid, element, result)
+
+    return "CONTINUE"
+
+
+# ---------------------------------------------------------------------------
+# Central reasoning dispatch
+# ---------------------------------------------------------------------------
+
+def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    # Mark current page URL as visited
+    ctx._visited_links.add(_normalize_url(p.url))
+
+    # Register all interactive elements on this page to the graph
+    _register_page_elements(ctx, state)
+
+    # Dismiss any stacked overlays before reasoning
+    _dismiss_overlays(ctx)
+
+    # P33: DEAD_END detection — if no progress for 3+ steps
+    if _detect_dead_end(ctx):
+        return _recover_from_dead_end(ctx)
+
+    # 1. Check if previous form submission needs verification
+    if ctx._last_fill_payload is not None:
+        result = _check_post_submit(ctx, p)
+        if result == "NEED_RECOVERY":
+            _think("Conclusion: auth resource invalid — initiating causal trace-back")
+            return _causal_search_for_credentials(ctx, p)
+        # FORM_SUCCESS or CONTINUE — fall through to explore the page
+
+    # 2. ANY page with fillable form fields that we haven't filled on this state
+    # P40: First, check for multi-section forms (multiple <form> tags)
+    multi_result = _handle_multi_section_forms(ctx, state)
+    if multi_result == "CONTINUE":
+        return "CONTINUE"
+
+    has_fillable_fields = any(
+        ff.field_type not in ("button", "submit", "hidden", "checkbox", "radio")
+        and ff.semantic_role != "UNKNOWN"
+        for ff in p.form_fields
+    )
+    # P36: Use URL + form fingerprint as dedup key so that different forms
+    # at the same URL (e.g. modal form vs settings sections) each get tested.
+    form_dedup_key = f"{_normalize_url(p.url)}|{_form_fingerprint(p)}"
+    if has_fillable_fields and form_dedup_key not in ctx._filled_states:
+        # P33: Nav lock — don't re-click nav bar on pages with forms
+        # (forms are processed first, nav is deferred to exploration)
+        # P35: No proactive registration — always try the form first.
+        # If credentials are invalid, _check_post_submit will detect failure
+        # and trigger _causal_search_for_credentials REACTIVELY.
+        ctx._filled_states.add(form_dedup_key)
+        return _handle_generic_form(ctx, p, state)
+
+    # 2b. P33: Test interactive controls (checkboxes, radios) even on non-form pages
+    _test_interactive_controls(ctx, p, state)
+
+    # 3. Explore navigation links
+    # P5: In deep interaction mode, skip link exploration and go straight
+    # to idle strategy (form fills + saves) to break out of coverage stalls.
+    if not ctx._deep_interaction_mode:
+        explore_result = _handle_exploration(ctx, p, state)
+        if explore_result == "CONTINUE":
+            return "CONTINUE"
+    else:
+        _log("P5-Strategy", "Deep interaction mode — skipping link exploration, going to idle strategy")
+
+    # 4. All links explored — idle strategy: interact with unvisited elements
+    return _handle_idle_strategy(ctx)
+
+
+# ---------------------------------------------------------------------------
+# Graceful shutdown on SIGTERM
+# ---------------------------------------------------------------------------
+
+_shutdown_requested = False
+_active_ctx: "AgentContext | None" = None
+
+
+def _sigterm_handler(signum, frame):
+    global _shutdown_requested
+    _shutdown_requested = True
+    _log("Agent", "SIGTERM received — shutting down gracefully")
+    # Emergency save: persist critical data NOW before SIGKILL arrives
+    ctx = _active_ctx
+    if ctx and ctx.results_dir:
+        try:
+            tracker = ctx.runtime.blackbox_coverage_tracker
+            if ctx.last_state_hash:
+                tracker.collect_whitebox_for_state(ctx.last_state_hash)
+            path = tracker.save_to_disk()
+            _log("Agent", f"Emergency coverage saved to {path}")
+            if path and os.path.exists(path):
+                import shutil
+                dest = os.path.join(ctx.results_dir, "logs", "coverage.json")
+                shutil.copy2(path, dest)
+        except Exception:
+            pass
+        try:
+            _persist_graph(ctx)
+            _log("Agent", "Emergency graph persist done")
+        except Exception:
+            pass
+        try:
+            _save_plan_tree(ctx)
+            _log("Agent", "Emergency plan tree persist done")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# P41: Multi-Account Workflow — identity pool & account switching
+# ---------------------------------------------------------------------------
+
+def _load_identities() -> List[Dict[str, str]]:
+    """Load identity pool from environment variable.
+
+    Format: ``AUT_IDENTITIES=user1:pass1,user2:pass2``
+    Returns a list of ``{"username": ..., "password": ...}`` dicts.
+    """
+    raw = os.environ.get("AUT_IDENTITIES", "")
+    if not raw:
+        return []
+    identities = []
+    for pair in raw.split(","):
+        pair = pair.strip()
+        if ":" in pair:
+            user, pw = pair.split(":", 1)
+            identities.append({"username": user.strip(), "password": pw.strip()})
+    return identities
+
+
+def _switch_account(ctx: AgentContext, username: str, password: str) -> bool:
+    """Logout from current session and login with new credentials.
+
+    Returns True if successfully navigated to a login page after logout.
+    """
+    browser = ctx.runtime.browser
+    _log("P41-Switch", f"Switching account to '{username}'")
+
+    # Step 1: Logout
+    for path in ["/logout", "/users/logout", "/auth/logout", "/signout"]:
+        try:
+            url = urljoin(ctx.aut_url, path)
+            browser.execute(ActionCommand(
+                goal_id="switch_logout", action_name="navigate",
+                params={"url": url},
+            ))
+            state = browser.observe_state()
+            p = ctx.perceptor.perceive(state)
+            if p.has_login_form or p.page_type == PageType.LOGIN_FORM:
+                _log("P41-Switch", f"Logged out via {path}")
+                break
+        except Exception:
+            continue
+    else:
+        # Fallback: navigate to root URL
+        browser.execute(ActionCommand(
+            goal_id="switch_root", action_name="navigate",
+            params={"url": ctx.aut_url},
+        ))
+
+    # Step 2: Seed new credentials
+    pool: ResourcePool = ctx.runtime.resource_pool
+    # Clear old account/password resources
+    pool._resources = [r for r in pool._resources
+                       if r.type not in ("ACCOUNT", "PASSWORD")]
+    pool.add(Resource(type="ACCOUNT", value={"value": username}))
+    pool.add(Resource(type="PASSWORD", value={"value": password}))
+
+    # Step 3: Fill login form
+    state = browser.observe_state()
+    injector = _build_injector(ctx)
+    payload = _fill_form_fields(ctx, state, injector)
+    _submit_form(ctx, state)
+
+    # Check if login succeeded
+    post_state = browser.observe_state()
+    post_p = ctx.perceptor.perceive(post_state)
+    if not post_p.has_login_form and not post_p.has_errors:
+        _log("P41-Switch", f"Successfully logged in as '{username}'")
+        ctx.cred_store.add(ctx.aut_name, username, password)
+        ctx.cred_store.mark_verified(ctx.aut_name, username, verified_url=post_p.url, origin="identity_pool")
+        return True
+
+    _log("P41-Switch", f"Login as '{username}' may have failed")
+    return False
+
+
+def _reset_exploration_state(ctx: AgentContext) -> None:
+    """Reset exploration tracking so a new account can re-explore pages."""
+    ctx._filled_states.clear()
+    ctx._visited_links.clear()
+    ctx._explored_nav.clear()
+    ctx._interacted_url_selectors.clear()
+    ctx._isp_tested_states.clear()
+    ctx._consecutive_no_progress = 0
+    ctx._coverage_stall_count = 0
+    ctx._deep_interaction_mode = False
+    _log("P41-Switch", "Exploration state reset for new account")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def run() -> int:
+    global _shutdown_requested, _active_ctx
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+
+    ctx = _build_context()
+    _active_ctx = ctx
+
+    _log("Agent", f"Starting — AUT={ctx.aut_name}  URL={ctx.aut_url}")
+    _log("Agent", f"Results directory: {ctx.results_dir}")
+
+    stored = ctx.cred_store.get_credentials(ctx.aut_name)
+    if stored:
+        _log("Agent", f"Credential store has {len(stored)} entry(ies) for {ctx.aut_name}")
+    else:
+        _log("Agent", "Credential store is empty for this AUT")
+
+    # P41: Load identity pool for multi-account testing
+    _identity_pool = _load_identities()
+    _identity_idx = 0
+    if _identity_pool:
+        _log("P41", f"Identity pool loaded: {len(_identity_pool)} account(s)")
+
+    try:
+        ctx.runtime.browser.execute(ActionCommand(
+            goal_id="init", action_name="navigate", params={"url": ctx.aut_url},
+        ))
+
+        for step in range(1, ctx.max_steps + 1):
+            if _shutdown_requested:
+                _log("Agent", f"Shutdown requested at step {step} — saving state")
+                break
+
+            ctx._current_step = step
+            state = ctx.runtime.browser.observe_state()
+            perception = ctx.perceptor.perceive(state)
+            _log_perception(step, perception)
+            _update_site_map(ctx, state, perception)
+            _persist_graph_incremental(ctx, step)
+            _track_coverage(ctx, state)
+            _update_coverage_stall(ctx)  # P5: Strategy Switching
+
+            result = _reason_and_act(ctx, perception, state)
+
+            if result == "DONE":
+                # --- P7: Two-Phase Runner ---
+                if not ctx._destruction_phase and ctx._deferred_destructive:
+                    _log("P7-Phase2", f"Growth phase complete — executing {len(ctx._deferred_destructive)} deferred destructive action(s)")
+                    ctx._destruction_phase = True
+                    for deferred in ctx._deferred_destructive:
+                        try:
+                            _log("P7-Phase2", f"Executing deferred: '{deferred['text']}' on {deferred['url']}")
+                            ctx.runtime.browser.execute(ActionCommand(
+                                goal_id="p7_navigate", action_name="navigate",
+                                params={"url": deferred["url"]},
+                            ))
+                            ctx.runtime.browser.execute(ActionCommand(
+                                goal_id="p7_destroy", action_name="click",
+                                params={"selector": deferred["selector"]},
+                            ))
+                            # Collect coverage after each destructive action
+                            _track_coverage(ctx, ctx.runtime.browser.observe_state())
+                        except Exception as e:
+                            _log("P7-Phase2", f"Deferred action failed: {e}")
+                    ctx._deferred_destructive.clear()
+                    continue  # Resume normal loop to observe post-destruction state
+
+                _log("Agent", f"Exploration complete at step {step} — exit_code=0")
+
+                # --- P41: Multi-Account — switch to next identity if available ---
+                if _identity_pool and _identity_idx < len(_identity_pool):
+                    ident = _identity_pool[_identity_idx]
+                    _identity_idx += 1
+                    _log("P41", f"Switching to identity {_identity_idx}/{len(_identity_pool)}: {ident['username']}")
+                    if _switch_account(ctx, ident["username"], ident["password"]):
+                        _reset_exploration_state(ctx)
+                        continue  # Resume normal loop with new account
+                    else:
+                        _log("P41", f"Failed to switch to '{ident['username']}' — continuing to exit")
+
+                _persist_graph(ctx)
+                return 0
+            if result == "FATAL":
+                _log("Agent", "Cannot proceed — exit_code=1")
+                _persist_graph(ctx)
+                return 1
+
+        _log("Agent", f"Exhausted {ctx.max_steps} steps — exit_code=0")
+        return 0
+
+    finally:
+        # P33: Self-teardown — attempt to delete test account/company
+        if not _shutdown_requested:
+            try:
+                _self_teardown(ctx)
+            except Exception as e:
+                _log("Teardown", f"Teardown failed: {e}")
+
+        # Save coverage FIRST (most important output)
+        try:
+            # Final whitebox collection before save
+            tracker = ctx.runtime.blackbox_coverage_tracker
+            if ctx.last_state_hash:
+                tracker.collect_whitebox_for_state(ctx.last_state_hash)
+            path = tracker.save_to_disk()
+            _log("Agent", f"Coverage saved to {path}")
+            # Copy coverage to results dir
+            if ctx.results_dir and path and os.path.exists(path):
+                import shutil
+                dest = os.path.join(ctx.results_dir, "logs", "coverage.json")
+                shutil.copy2(path, dest)
+        except Exception as e:
+            _log("Error", f"Failed to save coverage: {e}")
+        try:
+            _persist_graph(ctx)
+        except Exception as e:
+            _log("Error", f"Failed to persist graph: {e}")
+        try:
+            _save_plan_tree(ctx)
+        except Exception as e:
+            _log("Error", f"Failed to save plan tree: {e}")
+        try:
+            ctx.cred_store._save()
+        except Exception as e:
+            _log("Error", f"Failed to save credentials: {e}")
+        # Close browser LAST (slowest operation)
+        close = getattr(ctx.runtime.browser, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

@@ -1,0 +1,4 @@
+name,lastname,email,department,start_date
+Test,User,test.user@example.com,Engineering,2024-01-15
+Jane,Smith,jane.smith@example.com,Marketing,2024-02-01
+Bob,Johnson,bob.j@example.com,Engineering,2024-03-10
