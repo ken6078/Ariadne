@@ -983,3 +983,33 @@ def test_config_form_round_survives_via_enum_variation(monkeypatch):
     ctx._current_step = 30                            # nothing new this round
     _m._try_input_diversity_campaign(ctx, on, {})
     assert st["stall"] == 1                           # genuinely stalled again
+
+
+def test_diversity_pauses_on_auth_wall(monkeypatch):
+    """Refresh × diversity trampling fix (0809 run): after a context refresh drops the
+    session, protected URLs render the LOGIN form — the campaign must neither start
+    nor judge a round there (it would burn rounds on username/password fills). It
+    simply waits; the auth guard re-logs in and the campaign resumes."""
+    import main as _m
+    monkeypatch.setenv("INPUT_DIVERSITY", "1")
+    form = "http://x/parabank/admin.htm"
+    ctx = SimpleNamespace(
+        _committed_write_urls={form: 2},
+        _diversity_state={form: {"rounds": 1, "cov_at_start": 20.0, "stall": 1,
+                                 "last_round_step": 1, "enum_at_judge": {}}},
+        _diversity_active=form, _diversity_exempt=set(),
+        _diversity_nav_attempts={}, _diversity_expect_target="",
+        _diversity_productive_since_refresh=0, _pending_context_refresh=False,
+        _committed_enum_payload={}, _last_coverage_pct=20.0,
+        _filled_states=set(), plan=[], enable_plantree=False, results_dir=None,
+        _current_step=10,
+        runtime=SimpleNamespace(browser=SimpleNamespace(
+            execute=lambda cmd: SimpleNamespace(success=True))))
+    # logged-out: the target URL shows the login form
+    login_wall = SimpleNamespace(url=form, page_type=_m.PageType.LOGIN_FORM,
+                                 error_signals=[], has_errors=False, form_fields=[],
+                                 has_login_form=True)
+    st = ctx._diversity_state[form]
+    r = _m._try_input_diversity_campaign(ctx, login_wall, {})
+    assert r is None
+    assert st["rounds"] == 1 and st["stall"] == 1     # nothing consumed, nothing judged

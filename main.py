@@ -17758,6 +17758,16 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
     kept dormant while we stabilise on the busier 30-31 baseline."""
     if os.environ.get("INPUT_DIVERSITY", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return None
+    # Auth-wall guard: right after a context refresh the session is gone and every
+    # protected URL renders the LOGIN form. Starting or judging a round there burns
+    # the campaign on username/password fills (0809 run: admin/billpay/transfer
+    # rounds all landed on LOGIN_FORM → retired without seeing the real form). Do
+    # nothing and let the auth guard re-login first; the campaign resumes after.
+    if (
+        getattr(p, "page_type", None) == PageType.LOGIN_FORM
+        or bool(getattr(p, "has_login_form", False))
+    ):
+        return None
     committed = getattr(ctx, "_committed_write_urls", {}) or {}
     if not committed:
         return None
@@ -26125,7 +26135,14 @@ def run() -> int:
             # earlier-in-chain policies walk away from the form ("表還沒填就走").
             if getattr(ctx, "_diversity_expect_target", ""):
                 _dexp = ctx._diversity_expect_target
-                if _write_saturation_key(str(getattr(perception, "url", "") or "")) == _dexp:
+                _d_on_login = (
+                    perception.page_type == PageType.LOGIN_FORM
+                    or bool(getattr(perception, "has_login_form", False))
+                )
+                if (
+                    not _d_on_login
+                    and _write_saturation_key(str(getattr(perception, "url", "") or "")) == _dexp
+                ):
                     ctx._diversity_expect_target = ""
                     try:
                         _try_input_diversity_campaign(ctx, perception, state)
