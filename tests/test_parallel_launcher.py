@@ -309,7 +309,6 @@ class TestParallelLauncherEnv(unittest.TestCase):
                 "role-value",
                 "aligned-planning",
                 "online-attention",
-                "full-llm",
             ),
         )
         feature_names = {env_var for env_var, _label, _default in parallel_launcher.GUI_FEATURES}

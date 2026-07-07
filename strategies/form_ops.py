@@ -547,7 +547,7 @@ _READ_ENDPOINT_RE = re.compile(
 # production; they must stay out of the commit ledger (which drives saturation,
 # diversity targeting and the refresh counter), and out of diversity targets
 # (rotating a LOGIN form risks lockout; navigating to login.htm while logged in
-# bounces → infinite navigate churn, the 0553-run failure). Register is NOT here —
+# bounces -> infinite navigate churn, the 0553-run failure). Register is NOT here --
 # it creates a customer.
 _AUTH_URL_RE = re.compile(
     r"/(?:login|logout|signin|signout|j_security_check)(?:\.[a-z]+)?(?:[?#]|$)", re.I,
@@ -2256,9 +2256,9 @@ def _record_submit_write_effect(ctx: AgentContext, from_result: Any = None) -> N
         except Exception:
             cur_url = ""
         key = (cur_url or "").split("?")[0].split("#")[0].rstrip("/")
-        # The ledger key is the PAGE url at commit time — a write that fires while the
+        # The ledger key is the PAGE url at commit time -- a write that fires while the
         # agent stands on an auth page must not enter the ledger either (login.htm got
-        # keyed this way in the 0553 run → diversity targeted it → navigate-bounce loop).
+        # keyed this way in the 0553 run -> diversity targeted it -> navigate-bounce loop).
         if key and _AUTH_URL_RE.search(key):
             key = ""
         if key:
@@ -2293,7 +2293,7 @@ def _detect_config_mode_switch(ctx: AgentContext, key: str) -> None:
         # Mode/data discriminator (generic): a MODE enum's options are symbolic
         # constants (jms/ws, SOAP/REST, a role name); a DATA enum's options are entity
         # ids (account 13344). A delta between two pure-numeric values is a data-
-        # reference change (diversity's FK select sweep produces these every round) —
+        # reference change (diversity's FK select sweep produces these every round) --
         # not a mode switch, and must not reset saturation or burn a refresh.
         def _is_entity_id(v: str) -> bool:
             return str(v or "").strip().isdigit()

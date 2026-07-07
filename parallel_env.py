@@ -676,7 +676,7 @@ def build_run_spec_for_aut(
         env["INPUT_DIVERSITY"] = "1"
         # Config-mode-switch: a committed enum-value delta (admin.htm loan processor /
         # data-access mode) swaps in parallel implementation stacks — reset saturation
-        # and refresh so known flows re-execute (and re-cover) under the new mode.
+        # and refresh so known flows re-execute under the new mode.
         env["CONFIG_SWITCH_RESATURATION"] = "1"
         if profile == "full-llm":
             # 2x2 combined cell: keep online-attention's audit + state-change replay,

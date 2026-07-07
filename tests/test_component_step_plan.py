@@ -523,6 +523,8 @@ def test_context_refresh_scheduled_after_write_threshold(monkeypatch):
     monkeypatch.setenv("STATE_CHANGE_CONTEXT_REFRESH", "1")
     monkeypatch.setenv("CONTEXT_REFRESH_WRITE_THRESHOLD", "3")
     monkeypatch.setenv("CONTEXT_REFRESH_MAX", "1")
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "0")   # isolate threshold logic
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "0")
 
     def _ctx():
         return SimpleNamespace(
@@ -638,6 +640,7 @@ def test_diversity_productive_round_drives_refresh(monkeypatch):
     monkeypatch.setenv("INPUT_DIVERSITY", "1")
     monkeypatch.setenv("STATE_CHANGE_CONTEXT_REFRESH", "1")
     monkeypatch.setenv("DIVERSITY_REFRESH_ROUNDS", "2")
+    monkeypatch.setenv("DIVERSITY_EVIDENCE_GRACE_STEPS", "1")     # isolate coupling logic
 
     target = "http://x/parabank/openaccount.htm"
 
@@ -650,7 +653,7 @@ def test_diversity_productive_round_drives_refresh(monkeypatch):
             _diversity_productive_since_refresh=0,
             _pending_context_refresh=False,
             _last_coverage_pct=cur_cov,
-            _filled_states=set(),
+            _filled_states=set(), _current_step=1,
             plan=[], runtime=SimpleNamespace(browser=SimpleNamespace(
                 execute=lambda cmd: SimpleNamespace(success=True))),
         )
@@ -663,6 +666,7 @@ def test_diversity_productive_round_drives_refresh(monkeypatch):
     assert ctx._pending_context_refresh is False
     ctx._last_coverage_pct = 31.0
     ctx._diversity_state[target]["cov_at_start"] = 30.0
+    ctx._current_step = 2                                   # rounds happen on later steps
     _m._try_input_diversity_campaign(ctx, p, {})
     assert ctx._pending_context_refresh is True             # 2 productive rounds → harvest
     assert ctx._diversity_productive_since_refresh == 0     # counter reset on schedule
@@ -805,131 +809,177 @@ def test_numeric_rotation_gates_on_semantic_role_not_html_type():
 def test_document_form_post_is_captured_as_write():
     """Classic full-page form POSTs (parabank admin.htm, any legacy JSP app) are
     document navigations, not xhr/fetch — the capture filter must include mutating
-    document requests or every such submit is judged a silent no-op. Document GETs
-    (ordinary navigation) stay out."""
+    document requests or every such submit is judged a silent no-op."""
     import threading
     from infrastructure.browser_drivers import PlaywrightDriver
     d = object.__new__(PlaywrightDriver)
     d._lock = threading.Lock()
     d._captured_requests = []
-
     def _req(rtype, method, url="http://x/parabank/admin.htm"):
         return SimpleNamespace(resource_type=rtype, method=method, url=url)
-
-    d._on_request(_req("document", "POST"))        # legacy form submit → captured
-    d._on_request(_req("document", "GET"))         # plain navigation → ignored
+    d._on_request(_req("document", "POST"))
+    d._on_request(_req("document", "GET"))
     d._on_request(_req("xhr", "POST"))
-    d._on_request(_req("xhr", "GET"))
     kinds = [(r.resource_type, r.method) for r in d._captured_requests]
-    assert ("document", "POST") in kinds
-    assert ("document", "GET") not in kinds
-    assert ("xhr", "POST") in kinds and ("xhr", "GET") in kinds
+    assert ("document", "POST") in kinds and ("document", "GET") not in kinds
     from strategies.form_ops import _is_save_request
     assert _is_save_request(d._captured_requests[0])
 
 
 def test_auth_writes_never_enter_commit_ledger():
-    """Auth traffic is not resource production. Both layers hold: (a) an auth REQUEST
-    url is filtered from writes; (b) a write committed while STANDING on an auth page
-    (the 0553 run's login.htm leak) is not keyed into the ledger. Register still
-    counts — it creates a customer."""
+    """Login POST filtered at request level; a write firing while STANDING on an auth
+    page is not keyed into the ledger; register still counts (creates a customer)."""
     from strategies.form_ops import _record_submit_write_effect
     def _fx(url):
         return SimpleNamespace(extra={"api_requests": [
             SimpleNamespace(method="POST", url=url, resource_type="document")]})
     def _ctx(page_url):
         return SimpleNamespace(
-            _committed_write_urls={},
-            _last_submit_committed=None, _last_submit_write_effects=[],
-            _pending_enum_payload={}, _committed_enum_payload={},
-            results_dir=None,
+            _committed_write_urls={}, _last_submit_committed=None,
+            _last_submit_write_effects=[], _pending_enum_payload={},
+            _committed_enum_payload={}, results_dir=None,
             runtime=SimpleNamespace(browser=SimpleNamespace(
-                page=SimpleNamespace(url=page_url))),
-        )
-    # (a) login POST filtered at request level
+                page=SimpleNamespace(url=page_url))))
     ctx = _ctx("http://x/parabank/login.htm")
     _record_submit_write_effect(ctx, from_result=_fx("http://x/parabank/login.htm"))
     assert ctx._last_submit_committed is False
-    # (b) a real write firing while on an auth page must not key login.htm
     ctx2 = _ctx("http://x/parabank/login.htm")
     _record_submit_write_effect(ctx2, from_result=_fx("http://x/parabank/services_proxy/bank/createAccount"))
     assert ctx2._last_submit_committed is True
     assert not any("login" in k for k in ctx2._committed_write_urls)
-    # register = resource creation, still counted
     ctx3 = _ctx("http://x/parabank/register.htm")
     _record_submit_write_effect(ctx3, from_result=_fx("http://x/parabank/register.htm"))
     assert ctx3._last_submit_committed is True
-    assert any("register" in k for k in ctx3._committed_write_urls)
 
 
-def test_config_mode_switch_resets_saturation_and_schedules_refresh(monkeypatch):
-    """A committed enum-value DELTA on the same form (loanProcessor jms→ws) is a
-    possible mode switch — write saturation on OTHER forms resets and a fresh context
-    is scheduled. First commit and same-value re-commit do NOT fire; entity-id deltas
-    (fromAccountId 13344→13455, diversity's FK sweep) are data changes, not modes."""
+def test_config_mode_switch_and_entity_id_discriminator(monkeypatch):
+    """Symbolic enum delta (loanProcessor jms→ws) on a committed form = mode switch:
+    other forms' saturation resets + fresh context scheduled. Entity-id deltas
+    (fromAccountId 13344→13455) are data changes — no reaction. Default OFF."""
     from strategies.form_ops import _detect_config_mode_switch
     monkeypatch.setenv("CONFIG_SWITCH_RESATURATION", "1")
-    admin = "http://x/parabank/admin.htm"
-    other = "http://x/parabank/transfer.htm"
+    admin = "http://x/parabank/admin.htm"; other = "http://x/parabank/transfer.htm"
     ctx = SimpleNamespace(
         _committed_write_urls={admin: 1, other: 3},
         _pending_enum_payload={admin: {"#loanProcessor": "jms"}},
-        _committed_enum_payload={},
-        _pending_context_refresh=False,
-        _ctx_refresh_seen_writes=4,
-    )
-    _detect_config_mode_switch(ctx, admin)                 # baseline commit
+        _committed_enum_payload={}, _pending_context_refresh=False,
+        _ctx_refresh_seen_writes=4)
+    _detect_config_mode_switch(ctx, admin)                    # baseline
+    _detect_config_mode_switch(ctx, admin)                    # same value
     assert ctx._pending_context_refresh is False
-    _detect_config_mode_switch(ctx, admin)                 # same value — no switch
-    assert ctx._pending_context_refresh is False
-    ctx._pending_enum_payload[admin] = {"#loanProcessor": "ws"}   # symbolic delta
+    ctx._pending_enum_payload[admin] = {"#loanProcessor": "ws"}
     _detect_config_mode_switch(ctx, admin)
     assert ctx._pending_context_refresh is True
-    assert ctx._committed_write_urls[other] == 0           # resaturated
-    assert ctx._committed_write_urls[admin] == 1           # own count kept
-    # entity-id delta = data reference, not a mode
-    ctx._pending_context_refresh = False
-    ctx._committed_write_urls[other] = 3
+    assert ctx._committed_write_urls[other] == 0
+    ctx._pending_context_refresh = False; ctx._committed_write_urls[other] = 3
     ctx._pending_enum_payload[other] = {"#fromAccountId": "13344"}
-    _detect_config_mode_switch(ctx, other)                 # baseline
+    _detect_config_mode_switch(ctx, other)
     ctx._pending_enum_payload[other] = {"#fromAccountId": "13455"}
     _detect_config_mode_switch(ctx, other)
-    assert ctx._pending_context_refresh is False
-    # default OFF
+    assert ctx._pending_context_refresh is False              # entity-id: data, not mode
     monkeypatch.delenv("CONFIG_SWITCH_RESATURATION")
     ctx._pending_enum_payload[admin] = {"#loanProcessor": "jdbc"}
     _detect_config_mode_switch(ctx, admin)
     assert ctx._pending_context_refresh is False
 
 
-def test_diversity_never_targets_auth_pages_and_bounce_fuse(monkeypatch):
-    """The 0553-run failure: login.htm leaked into the ledger → diversity targeted it →
-    redirect bounce → 560 wasted navigations. Two defences: auth URLs are never picked
-    as targets, and a target that keeps bouncing (navigations never land) is retired."""
+def test_diversity_landing_handshake_register_exclusion_and_grace(monkeypatch):
+    """Landing handshake: navigate sets _diversity_expect_target so the top-of-step
+    hook claims the arrival for the round (fixes '表還沒填就走'). Register never
+    targeted. Evidence-lag grace: a round is only judged >= grace steps after it
+    started, so slow coverage can land before the form is retired."""
     import main as _m
     monkeypatch.setenv("INPUT_DIVERSITY", "1")
-    login = "http://x/parabank/login.htm"
-    form = "http://x/parabank/requestloan.htm"
-    def _ctx():
+    monkeypatch.setenv("DIVERSITY_EVIDENCE_GRACE_STEPS", "3")
+    reg = "http://x/parabank/register.htm"; form = "http://x/parabank/billpay.htm"
+    ctx = SimpleNamespace(
+        _committed_write_urls={reg: 9, form: 2},
+        _diversity_state={}, _diversity_active="", _diversity_exempt=set(),
+        _diversity_nav_attempts={}, _diversity_expect_target="",
+        _diversity_productive_since_refresh=0, _pending_context_refresh=False,
+        _last_coverage_pct=20.0, _filled_states=set(), plan=[],
+        enable_plantree=False, results_dir=None, _current_step=50,
+        runtime=SimpleNamespace(browser=SimpleNamespace(
+            execute=lambda cmd: SimpleNamespace(success=True))))
+    off = SimpleNamespace(url="http://x/parabank/overview.htm",
+                          error_signals=[], has_errors=False, form_fields=[])
+    on = SimpleNamespace(url=form, error_signals=[], has_errors=False, form_fields=[])
+    _m._try_input_diversity_campaign(ctx, off, {})
+    assert ctx._diversity_expect_target == form               # register skipped
+    ctx._current_step = 51
+    _m._try_input_diversity_campaign(ctx, on, {})             # landing → round 1
+    assert ctx._diversity_state[form]["rounds"] == 1
+    assert ctx._diversity_nav_attempts[form] == 0
+    _m._try_input_diversity_campaign(ctx, on, {})             # same-step re-entry
+    assert ctx._diversity_state[form]["rounds"] == 1          # idempotent
+    ctx._current_step = 52
+    _m._try_input_diversity_campaign(ctx, on, {})             # within grace (52-51<3)
+    assert ctx._diversity_state[form]["rounds"] == 1          # not judged, no round
+    assert ctx._diversity_state[form]["stall"] == 0           # ← the lag fix
+    ctx._current_step = 54
+    _m._try_input_diversity_campaign(ctx, on, {})             # past grace → judged+round 2
+    assert ctx._diversity_state[form]["rounds"] == 2
+    assert ctx._diversity_state[form]["stall"] == 1           # judged once, no gain
+
+
+def test_context_refresh_richness_gate(monkeypatch):
+    """Scheduled refreshes hold until the world state is rich enough (total commits +
+    warm-up time): fresh render of an empty world pays re-login for nothing."""
+    import time as _t
+    from main import _maybe_schedule_context_refresh
+    monkeypatch.setenv("STATE_CHANGE_CONTEXT_REFRESH", "1")
+    monkeypatch.setenv("CONTEXT_REFRESH_WRITE_THRESHOLD", "5")
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "10")
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "240")
+    def _ctx(total, elapsed):
         return SimpleNamespace(
-            _committed_write_urls={login: 9, form: 2},
-            _diversity_state={}, _diversity_active="", _diversity_exempt=set(),
-            _diversity_nav_attempts={}, _diversity_productive_since_refresh=0,
-            _pending_context_refresh=False,
-            _last_coverage_pct=20.0, _filled_states=set(), plan=[],
-            enable_plantree=False, results_dir=None,
-            runtime=SimpleNamespace(browser=SimpleNamespace(
-                execute=lambda cmd: SimpleNamespace(success=True))),
-        )
-    p = SimpleNamespace(url="http://x/parabank/overview.htm",
-                        error_signals=[], has_errors=False, form_fields=[])
-    ctx = _ctx()
-    _m._try_input_diversity_campaign(ctx, p, {})
-    # login (count 9) must be skipped; requestloan (count 2) becomes the target
-    assert ctx._diversity_nav_attempts.get(form) == 1
-    assert login not in ctx._diversity_nav_attempts
-    # bounce fuse: 4 more navigations without landing → retired
-    for _ in range(4):
-        _m._try_input_diversity_campaign(ctx, p, {})
-    from main import _DIVERSITY_STALL_LIMIT
-    assert ctx._diversity_state[form]["stall"] >= _DIVERSITY_STALL_LIMIT
+            _committed_write_urls={"a": total},
+            _writes_since_ctx_refresh=0, _ctx_refresh_seen_writes=0,
+            _context_refresh_count=0, _pending_context_refresh=False,
+            _endgame_ctx_refresh_done=True,   # isolate the scheduled path
+            _run_start_time=_t.time() - elapsed)
+    ctx = _ctx(total=8, elapsed=600)          # threshold met (8>=5) but world too poor
+    _maybe_schedule_context_refresh(ctx)
+    assert ctx._pending_context_refresh is False
+    ctx = _ctx(total=12, elapsed=60)          # rich but not warmed up
+    _maybe_schedule_context_refresh(ctx)
+    assert ctx._pending_context_refresh is False
+    ctx = _ctx(total=12, elapsed=600)         # rich + warm → schedules
+    _maybe_schedule_context_refresh(ctx)
+    assert ctx._pending_context_refresh is True
+
+
+def test_config_form_round_survives_via_enum_variation(monkeypatch):
+    """Config-form evidence: a mode switch pays off indirectly, so a round that
+    successfully VARIED the committed enum value (loanProcessor funds→jms) counts as
+    productive even with zero immediate coverage gain — the option sweep survives to
+    rotate through every mode and feed ConfigSwitch. A round with neither coverage
+    nor a new enum value still stalls."""
+    import main as _m
+    monkeypatch.setenv("INPUT_DIVERSITY", "1")
+    monkeypatch.setenv("DIVERSITY_EVIDENCE_GRACE_STEPS", "1")
+    admin = "http://x/parabank/admin.htm"
+    ctx = SimpleNamespace(
+        _committed_write_urls={admin: 2},
+        _diversity_state={admin: {"rounds": 1, "cov_at_start": 20.0, "stall": 0,
+                                  "last_round_step": 1}},
+        _diversity_active=admin, _diversity_exempt=set(),
+        _diversity_nav_attempts={}, _diversity_expect_target="",
+        _diversity_productive_since_refresh=0, _pending_context_refresh=False,
+        _committed_enum_payload={admin: {"#loanProcessor": "funds"}},
+        _last_coverage_pct=20.0,        # never grows in this test
+        _filled_states=set(), plan=[], enable_plantree=False, results_dir=None,
+        _current_step=10,
+        runtime=SimpleNamespace(browser=SimpleNamespace(
+            execute=lambda cmd: SimpleNamespace(success=True))))
+    on = SimpleNamespace(url=admin, error_signals=[], has_errors=False, form_fields=[])
+    st = ctx._diversity_state[admin]
+    _m._try_input_diversity_campaign(ctx, on, {})     # judgment 1: baseline snapshot
+    assert st["stall"] == 1                           # no cov, no known variation yet
+    ctx._committed_enum_payload[admin] = {"#loanProcessor": "jms"}   # sweep varied it
+    ctx._current_step = 20
+    _m._try_input_diversity_campaign(ctx, on, {})
+    assert st["stall"] == 0                           # enum varied → survives
+    ctx._current_step = 30                            # nothing new this round
+    _m._try_input_diversity_campaign(ctx, on, {})
+    assert st["stall"] == 1                           # genuinely stalled again

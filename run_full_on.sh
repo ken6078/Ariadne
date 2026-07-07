@@ -19,7 +19,7 @@ export LLM_CLASSIFY=1
 export LLM_FILL=1
 export LLM_PROVIDER=openai
 export LLM_MODEL=gpt-4o-mini
-export OPENAI_API_KEY="OPENAI_API_KEY_REDACTED"
+export OPENAI_API_KEY="***REMOVED-OPENAI-KEY-1***"
 
 # P-Diag features ON
 export ENABLE_LLM_DIAGNOSTIC=1

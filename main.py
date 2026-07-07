@@ -285,11 +285,9 @@ class AgentContext:
     _pending_context_refresh: bool = False
     _endgame_ctx_refresh_done: bool = False   # one-shot final harvest near timeout
     _diversity_productive_since_refresh: int = 0   # productive diversity rounds awaiting a harvest
-    # Diversity navigate-bounce fuse: navigations toward a target since its last round
-    # actually started (a target that keeps bouncing — login.htm redirect — gets retired).
+    # Diversity navigate-bounce fuse + landing handshake + config-mode-switch payloads.
     _diversity_nav_attempts: Dict[str, int] = field(default_factory=dict)
-    # Config-mode-switch detection: enumerated (select) values filled pending submit,
-    # and the enum payload of each form's LAST COMMIT (delta ⇒ possible mode switch).
+    _diversity_expect_target: str = ""
     _pending_enum_payload: Dict[str, Dict[str, str]] = field(default_factory=dict)
     _committed_enum_payload: Dict[str, Dict[str, str]] = field(default_factory=dict)
     # Navigation dedup — "url|selector" pairs marked EXPLORED
@@ -4479,8 +4477,21 @@ def _maybe_schedule_context_refresh(ctx: AgentContext) -> None:
         threshold = max(1, int(os.environ.get("CONTEXT_REFRESH_WRITE_THRESHOLD", "5") or 5))
         cap = max(0, int(os.environ.get("CONTEXT_REFRESH_MAX", "0") or 0))   # 0 = unlimited
         done = int(getattr(ctx, "_context_refresh_count", 0) or 0)
+        # World-state richness gate: the boost formula is RICH STATE × fresh render
+        # (2218's +11.9 landed after 11 accounts + transactions existed). Early
+        # refreshes (0650 run: steps 24/29/40) paid the re-login cost on an empty
+        # world. Hold scheduled refreshes until enough total resources exist AND the
+        # run has warmed up. The endgame harvest and the diversity/config couplings
+        # stay ungated — their evidence is stronger than a raw count.
+        _min_total = max(0, int(os.environ.get("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "10") or 10))
+        _min_elapsed = max(0, int(os.environ.get("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "240") or 240))
+        _run_started = float(getattr(ctx, "_run_start_time", 0.0) or 0.0)
+        _rich_enough = total >= _min_total and (
+            not _run_started or (time.time() - _run_started) >= _min_elapsed
+        )
         if (
-            ctx._writes_since_ctx_refresh >= threshold
+            _rich_enough
+            and ctx._writes_since_ctx_refresh >= threshold
             and (cap == 0 or done < cap)
             and not getattr(ctx, "_pending_context_refresh", False)
         ):
@@ -17758,6 +17769,34 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
     active = getattr(ctx, "_diversity_active", "") or ""
     if active and active in ctx._diversity_state:
         st = ctx._diversity_state[active]
+        _cur_step = int(getattr(ctx, "_current_step", 0) or 0)
+        _last_round = int(st.get("last_round_step", -1))
+        # Per-step idempotence FIRST: the landing hook already ran this step's round —
+        # a same-step re-entry must not re-run the evidence check.
+        if _last_round == _cur_step:
+            return None
+        # Measurement-lag grace: coverage registers a submit's effect a few steps late;
+        # judging a round 1-2 steps after its fill killed every campaign in the 0650
+        # run (round 2 always saw round 1's unchanged number → stall → retire).
+        _grace = max(0, int(os.environ.get("DIVERSITY_EVIDENCE_GRACE_STEPS", "3") or 3))
+        if _last_round >= 0 and (_cur_step - _last_round) < _grace:
+            return None   # too early to judge; also spaces rounds >= grace apart
+        # Config-form evidence: a mode switch pays off INDIRECTLY (coverage arrives
+        # later, when known flows re-run down the newly-selected stack), so judging an
+        # admin/settings round by immediate coverage retires it before the option sweep
+        # ever varies the mode (0724 run: admin died after 2 rounds, ConfigSwitch never
+        # fired). A round whose COMMITTED enum payload differs from the previous
+        # judgment's snapshot successfully explored a new enum partition — count that
+        # as productive on its own. Bounded by _DIVERSITY_MAX_ROUNDS as usual.
+        _enum_now = dict((getattr(ctx, "_committed_enum_payload", {}) or {}).get(active) or {})
+        _enum_prev = st.get("enum_at_judge")
+        _enum_varied = isinstance(_enum_prev, dict) and bool(_enum_now) and _enum_now != _enum_prev
+        st["enum_at_judge"] = _enum_now
+        if _enum_varied and not (cur_cov > float(st.get("cov_at_start", 0.0)) + 1e-6):
+            st["stall"] = 0
+            _log("InputDiversity",
+                 f"round on {active.rsplit('/', 1)[-1]} varied committed enum value(s) — "
+                 f"mode-partition sweep continues (indirect payoff)")
         if cur_cov > float(st.get("cov_at_start", 0.0)) + 1e-6:
             st["stall"] = 0                                  # productive → keep going
             # Diversity → refresh coupling: a productive round created genuinely new,
@@ -17777,8 +17816,8 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
                     _log("ContextRefresh",
                          f"scheduled fresh context after {_div_refresh_rounds} productive "
                          f"input-diversity round(s) — harvesting varied world state")
-        else:
-            st["stall"] = int(st.get("stall", 0)) + 1        # no new coverage
+        elif not _enum_varied:
+            st["stall"] = int(st.get("stall", 0)) + 1        # no new coverage, no new partition
 
     # Drop the saturation exemption for forms that are finished (stalled or capped).
     ctx._diversity_exempt = {
@@ -17786,14 +17825,15 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
         if not _diversity_form_done(ctx, u)
     }
     # Pick a committed form that is still PRODUCTIVE (most-exercised first).
-    # Auth pages are never diversity targets: rotating a LOGIN form risks lockout, and
-    # navigating to login.htm while logged in bounces (redirect) — the campaign then
-    # re-navigates forever, burning the whole step budget (the 0553-run failure: 560
-    # navigate events, coverage stuck at 19%).
+    # Auth pages are never targets (lockout + login-redirect bounce, 0553 run);
+    # register is excluded from TARGETING only (identity handler owns REGISTER_FORM
+    # and bails before the campaign gets an on-target step — the 0632 loop).
     from strategies.form_ops import _AUTH_URL_RE as _auth_re
+    _register_re = re.compile(r"/register(?:\.[a-z]+)?(?:[?#]|$)", re.I)
     target = next(
         (u for u in sorted(committed, key=lambda k: -committed[k])
-         if not _diversity_form_done(ctx, u) and not _auth_re.search(u)),
+         if not _diversity_form_done(ctx, u) and not _auth_re.search(u)
+         and not _register_re.search(u)),
         None,
     )
     if not target:
@@ -17802,8 +17842,8 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
 
     if _write_saturation_key(getattr(p, "url", "") or "") != target:
         ctx._diversity_active = ""
-        # Bounce fuse: if navigations toward this target keep failing to LAND there
-        # (server redirects it away), retire the target instead of re-navigating forever.
+        # Bounce fuse: a target whose navigations never LAND (server redirect) is
+        # retired instead of re-navigated forever.
         if not isinstance(getattr(ctx, "_diversity_nav_attempts", None), dict):
             ctx._diversity_nav_attempts = {}
         _nav_n = ctx._diversity_nav_attempts.get(target, 0) + 1
@@ -17811,6 +17851,7 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
         if _nav_n > 4:
             ctx._diversity_state.setdefault(target, {"rounds": 0, "cov_at_start": cur_cov,
                                                      "stall": 0})["stall"] = _DIVERSITY_STALL_LIMIT
+            ctx._diversity_expect_target = ""
             _log("InputDiversity", f"target {target} keeps bouncing ({_nav_n} navigations "
                  f"without landing) — retired")
             return None
@@ -17818,6 +17859,8 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
         ctx.plan = [PlanningNode(goal="input_diversity",
                     motivation="Positive terminal: rotate inputs on a committed form for branch coverage")]
         _log_plan(ctx)
+        # Landing handshake: the top of the next step claims the arrival for the round.
+        ctx._diversity_expect_target = target
         ctx.runtime.browser.execute(ActionCommand(
             goal_id="input_diversity", action_name="navigate", params={"url": target}))
         return "CONTINUE"
@@ -17828,6 +17871,7 @@ def _try_input_diversity_campaign(ctx: AgentContext, p: Perception,
     st = ctx._diversity_state.setdefault(target, {"rounds": 0, "cov_at_start": cur_cov, "stall": 0})
     st["rounds"] = int(st.get("rounds", 0)) + 1
     st["cov_at_start"] = cur_cov
+    st["last_round_step"] = int(getattr(ctx, "_current_step", 0) or 0)
     ctx._diversity_active = target
     if isinstance(getattr(ctx, "_diversity_nav_attempts", None), dict):
         ctx._diversity_nav_attempts[target] = 0   # landed — reset the bounce fuse
@@ -26076,6 +26120,17 @@ def run() -> int:
             perception = ctx.perceptor.perceive(state)
             if getattr(ctx, "_pending_action_attempt", None) and perception.page_type != PageType.ERROR_PAGE:
                 _record_action_success(ctx)
+
+            # Diversity landing hook: claim the arrival step for the round before
+            # earlier-in-chain policies walk away from the form ("表還沒填就走").
+            if getattr(ctx, "_diversity_expect_target", ""):
+                _dexp = ctx._diversity_expect_target
+                if _write_saturation_key(str(getattr(perception, "url", "") or "")) == _dexp:
+                    ctx._diversity_expect_target = ""
+                    try:
+                        _try_input_diversity_campaign(ctx, perception, state)
+                    except Exception as _dexc:
+                        _log("InputDiversity", f"landing hook error: {_dexc}")
 
             # Filter out invisible form fields (e.g. nav-bar modal fields
             # that exist in HTML but are hidden by CSS on most pages).
