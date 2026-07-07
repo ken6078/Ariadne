@@ -656,28 +656,28 @@ def build_run_spec_for_aut(
         # replay subsystem gated off. The online-attention profile explicitly wants it on.
         env["ENABLE_STATE_TRANSITION_AWARENESS"] = "1"
         env["STATE_CHANGE_REPLAY"] = "1"
-        # Graceful context refresh: hot-session replay revisits hit the browser
-        # cache under the same session, so the server never re-renders and the
-        # revisit covers 0 new lines. Every N committed writes, drop cookies+cache
-        # (hard_reset_context) and let the auth guard re-login — the deliberate,
-        # crash-free form of the rebuild boost (2218: +383 lines in one hop).
+        # Graceful context refresh, SPARSE tuning. Measured yield is +0.5–1.5 per
+        # refresh (fresh render of evolved state) — worth having, but frequent
+        # refreshes bleed the step budget on re-logins. Schedule only after the world
+        # is rich and space them widely; the endgame harvest still collects the final
+        # stretch. (The +12 "rebuild boosts" of the 36% runs turned out to be AUT
+        # server restarts — ERR_CONNECTION_REFUSED in both — executing lifecycle
+        # init/destroy code, NOT something a browser-side refresh can reproduce.)
         env["STATE_CHANGE_CONTEXT_REFRESH"] = "1"
-        # Saturation → diversity → refresh loop. Once breadth is exhausted the agent
-        # otherwise re-commits the SAME successful write (e.g. 22× createAccount, 0 new
-        # lines). The saturation gate retires a write after it stops paying out; input
-        # diversity then re-fills the committed form with rotated equivalence classes
-        # (valid → excessive → zero → negative → boundary), hitting validation branches
-        # AND minting DISTINCT world state; those productive diversity rounds drive the
-        # context refresh, which re-renders the diversified state. Saturation was a
-        # regression ALONE (agent stalled, nothing to do); it is safe here because
-        # diversity+refresh supply the productive replacement the redundant reuse used
-        # to provide only by luck.
-        env["WRITE_SATURATION_GATE"] = "1"
-        env["INPUT_DIVERSITY"] = "1"
-        # Config-mode-switch: a committed enum-value delta (admin.htm loan processor /
-        # data-access mode) swaps in parallel implementation stacks — reset saturation
-        # and refresh so known flows re-execute under the new mode.
-        env["CONFIG_SWITCH_RESATURATION"] = "1"
+        env.setdefault("CONTEXT_REFRESH_WRITE_THRESHOLD", "12")
+        env.setdefault("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "12")
+        env.setdefault("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "300")
+        # 2026-07-07 baseline restoration: WRITE_SATURATION_GATE / INPUT_DIVERSITY /
+        # CONFIG_SWITCH_RESATURATION are NET-NEGATIVE at run level despite working as
+        # designed (agilefant fell 35.8-37.4 → 31.7, parabank 31.5 → 24-26 with them
+        # forced on: saturation retires redundant writes that the valid-value baseline
+        # was earning coverage with, diversity burns steps on campaigns whose measured
+        # coverage yield is below the baseline's, config-switch never fired
+        # productively). They stay implemented + default-OFF; opt in per-run via env
+        # for targeted experiments, e.g. INPUT_DIVERSITY=1 python parallel_launcher.py.
+        env.setdefault("WRITE_SATURATION_GATE", "0")
+        env.setdefault("INPUT_DIVERSITY", "0")
+        env.setdefault("CONFIG_SWITCH_RESATURATION", "0")
         if profile == "full-llm":
             # 2x2 combined cell: keep online-attention's audit + state-change replay,
             # and ADD the aligned-planning targeted task window on top — but keep BOTH
