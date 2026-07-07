@@ -674,8 +674,12 @@ def build_run_spec_for_aut(
         # server restarts — ERR_CONNECTION_REFUSED in both — executing lifecycle
         # init/destroy code, NOT something a browser-side refresh can reproduce.)
         env["STATE_CHANGE_CONTEXT_REFRESH"] = "1"
-        env.setdefault("CONTEXT_REFRESH_WRITE_THRESHOLD", "12")
-        env.setdefault("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "12")
+        # Endgame-only: mid-run refreshes are net-negative (re-login churn cost the
+        # 1250 run ~3 points vs the refresh-free 31.5 baseline). Keep just the single
+        # end-of-run harvest, which re-renders the richest state for free. After its
+        # re-login the agent re-lands on the first post-login page (parabank overview =
+        # the full account list) so the harvest actually hits the evolved render.
+        env.setdefault("CONTEXT_REFRESH_ENDGAME_ONLY", "1")
         env.setdefault("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "300")
         # 2026-07-07 baseline restoration: WRITE_SATURATION_GATE / INPUT_DIVERSITY /
         # CONFIG_SWITCH_RESATURATION are NET-NEGATIVE at run level despite working as

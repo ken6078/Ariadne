@@ -284,6 +284,8 @@ class AgentContext:
     _context_refresh_count: int = 0
     _pending_context_refresh: bool = False
     _endgame_ctx_refresh_done: bool = False   # one-shot final harvest near timeout
+    _post_login_landing_url: str = ""         # first page seen after login (richest render target)
+    _reland_after_login: str = ""             # after a refresh, re-land here once re-authenticated
     _diversity_productive_since_refresh: int = 0   # productive diversity rounds awaiting a harvest
     # Diversity navigate-bounce fuse + landing handshake + config-mode-switch payloads.
     _diversity_nav_attempts: Dict[str, int] = field(default_factory=dict)
@@ -4437,6 +4439,13 @@ def _perform_context_refresh(ctx: AgentContext, step: int) -> bool:
     # Fresh renders may change every page fingerprint → let replay re-queue them.
     ctx._replay_requeue_hash = {}
     _invalidate_snapshot_driver(ctx)
+    # After re-login, come back to the first page seen after login (parabank overview
+    # = the account list, the RICHEST post-write render). Navigating to the AUT root
+    # shows the login page; the auth guard re-logs in, then the main loop re-lands on
+    # this URL so the harvest actually re-renders the evolved state. Falls back to the
+    # root when no landing was captured (pre-login refresh / SPA at same URL).
+    _landing = _normalize_url(str(getattr(ctx, "_post_login_landing_url", "") or ""))
+    ctx._reland_after_login = _landing
     try:
         browser.execute(ActionCommand(
             goal_id="context_refresh", action_name="navigate",
@@ -4446,8 +4455,9 @@ def _perform_context_refresh(ctx: AgentContext, step: int) -> bool:
         _log("ContextRefresh", f"post-reset navigation failed: {exc}")
     _log(
         "ContextRefresh",
-        f"fresh context #{ctx._context_refresh_count} at step {step} — "
-        "cookies+cache dropped after committed writes; auth guard will re-login",
+        f"fresh context #{ctx._context_refresh_count} at step {step} — cookies+cache "
+        f"dropped; auth guard will re-login"
+        + (f", then re-land on {_landing.rsplit('/', 1)[-1]}" if _landing else ""),
     )
     return True
 
@@ -4466,14 +4476,25 @@ def _maybe_schedule_context_refresh(ctx: AgentContext) -> None:
     """
     if os.environ.get("STATE_CHANGE_CONTEXT_REFRESH", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return
+    # Endgame-only mode: the mid-run scheduled refresh is NET-NEGATIVE on parabank —
+    # each fresh context drops the session, so the agent burns 2-4 steps re-logging in
+    # and bouncing off the login wall (1250 run: 8 refreshes, 114 LOGIN_FORM sightings,
+    # 15-min pace 24.3% vs the refresh-free 31.5 baseline's 28.1%). Keep ONLY the
+    # single endgame harvest — it re-renders the richest end-of-run state for free
+    # since the run is ending anyway. Skips straight to the endgame block below.
+    _endgame_only = os.environ.get("CONTEXT_REFRESH_ENDGAME_ONLY", "0").strip().lower() in (
+        "1", "true", "yes", "on")
     try:
         total = int(sum((getattr(ctx, "_committed_write_urls", {}) or {}).values()))
     except Exception:
         return
     delta = total - int(getattr(ctx, "_ctx_refresh_seen_writes", 0) or 0)
     if delta > 0:
+        # Always track the counters (the endgame harvest below reads
+        # _writes_since_ctx_refresh); only the SCHEDULING is suppressed in endgame-only.
         ctx._ctx_refresh_seen_writes = total
         ctx._writes_since_ctx_refresh = int(getattr(ctx, "_writes_since_ctx_refresh", 0) or 0) + delta
+    if delta > 0 and not _endgame_only:
         threshold = max(1, int(os.environ.get("CONTEXT_REFRESH_WRITE_THRESHOLD", "5") or 5))
         cap = max(0, int(os.environ.get("CONTEXT_REFRESH_MAX", "0") or 0))   # 0 = unlimited
         done = int(getattr(ctx, "_context_refresh_count", 0) or 0)
@@ -26130,6 +26151,36 @@ def run() -> int:
             perception = ctx.perceptor.perceive(state)
             if getattr(ctx, "_pending_action_attempt", None) and perception.page_type != PageType.ERROR_PAGE:
                 _record_action_success(ctx)
+
+            # Post-login landing capture + re-land after refresh.
+            _p_url = _normalize_url(str(getattr(perception, "url", "") or ""))
+            _p_on_auth = (
+                perception.page_type == PageType.LOGIN_FORM
+                or bool(getattr(perception, "has_login_form", False))
+            )
+            if _p_url and not _p_on_auth and bool(getattr(ctx, "_has_authenticated", False)):
+                # First authenticated non-auth page → remember it as the richest render
+                # target for future refreshes.
+                if not getattr(ctx, "_post_login_landing_url", ""):
+                    ctx._post_login_landing_url = _p_url
+                # After a refresh we asked to re-land: now that we're authenticated
+                # again, navigate to the captured landing once to render the evolved
+                # state, then clear the request.
+                _reland = _normalize_url(str(getattr(ctx, "_reland_after_login", "") or ""))
+                if _reland and _reland != _p_url:
+                    ctx._reland_after_login = ""
+                    try:
+                        ctx.runtime.browser.execute(ActionCommand(
+                            goal_id="context_refresh_reland", action_name="navigate",
+                            params={"url": _reland}))
+                        state = ctx.runtime.browser.observe_state()
+                        perception = ctx.perceptor.perceive(state)
+                        _log("ContextRefresh", f"re-landed on {_reland.rsplit('/', 1)[-1]} "
+                             "after re-login — rendering evolved state")
+                    except Exception as _rexc:
+                        _log("ContextRefresh", f"re-land failed: {_rexc}")
+                elif _reland:
+                    ctx._reland_after_login = ""   # already there
 
             # Diversity landing hook: claim the arrival step for the round before
             # earlier-in-chain policies walk away from the form ("表還沒填就走").

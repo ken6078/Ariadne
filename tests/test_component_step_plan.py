@@ -1013,3 +1013,55 @@ def test_diversity_pauses_on_auth_wall(monkeypatch):
     r = _m._try_input_diversity_campaign(ctx, login_wall, {})
     assert r is None
     assert st["rounds"] == 1 and st["stall"] == 1     # nothing consumed, nothing judged
+
+
+def test_context_refresh_endgame_only_suppresses_scheduled(monkeypatch):
+    """Endgame-only mode: mid-run scheduled refreshes are suppressed (net-negative
+    re-login churn on parabank) but the write counters still advance so the single
+    end-of-run harvest fires normally."""
+    import time as _t
+    from main import _maybe_schedule_context_refresh
+    monkeypatch.setenv("STATE_CHANGE_CONTEXT_REFRESH", "1")
+    monkeypatch.setenv("CONTEXT_REFRESH_ENDGAME_ONLY", "1")
+    monkeypatch.setenv("CONTEXT_REFRESH_WRITE_THRESHOLD", "3")
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_TOTAL_WRITES", "0")
+    monkeypatch.setenv("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "0")
+    monkeypatch.setenv("CONTEXT_REFRESH_ENDGAME_MIN", "3")
+    monkeypatch.setenv("TIMEOUT_MIN", "30")
+    def _ctx(elapsed_min, total):
+        return SimpleNamespace(
+            _committed_write_urls={"a": total},
+            _writes_since_ctx_refresh=0, _ctx_refresh_seen_writes=0,
+            _context_refresh_count=0, _pending_context_refresh=False,
+            _diversity_productive_since_refresh=0, _endgame_ctx_refresh_done=False,
+            _run_start_time=_t.time() - elapsed_min * 60)
+    # mid-run, threshold met: scheduled refresh must NOT fire, but counter advances
+    ctx = _ctx(elapsed_min=10, total=9)
+    _maybe_schedule_context_refresh(ctx)
+    assert ctx._pending_context_refresh is False
+    assert ctx._writes_since_ctx_refresh == 9        # counter still tracked
+    # endgame window with unharvested writes: the single harvest DOES fire
+    ctx2 = _ctx(elapsed_min=28, total=9)
+    _maybe_schedule_context_refresh(ctx2)
+    assert ctx2._pending_context_refresh is True
+    assert ctx2._endgame_ctx_refresh_done is True
+
+
+def test_context_refresh_relands_on_post_login_page():
+    """After a refresh drops the session, the agent re-lands on the first post-login
+    page (the richest render) once re-authenticated — the target is captured and
+    stashed on _reland_after_login for the main loop to honor."""
+    from main import _perform_context_refresh
+    calls = []
+    browser = SimpleNamespace(
+        hard_reset_context=lambda: calls.append("reset"),
+        execute=lambda cmd: calls.append(("nav", cmd.params.get("url"))) or SimpleNamespace(success=True))
+    ctx = SimpleNamespace(
+        aut_url="http://x/parabank", runtime=SimpleNamespace(browser=browser),
+        _writes_since_ctx_refresh=5, _context_refresh_count=0,
+        _diversity_productive_since_refresh=0, _replay_requeue_hash={},
+        _post_login_landing_url="http://x/parabank/overview.htm", _reland_after_login="")
+    assert _perform_context_refresh(ctx, step=42) is True
+    assert calls[0] == "reset"
+    assert ("nav", "http://x/parabank") in calls              # root first → login wall
+    assert ctx._reland_after_login == "http://x/parabank/overview.htm"   # re-land queued
