@@ -2619,14 +2619,20 @@ class AblationLauncher(tk.Tk):
             except Exception:
                 pass
 
-        # API keys are project/account credentials rather than model identities.
-        # Prefer an explicitly named GPT-4o key, while accepting existing keys
-        # that have access to GPT-4o.
-        if "OPENAI_API_KEY" not in env or not env["OPENAI_API_KEY"]:
-            for candidate in ("OPENAI_API_KEY_gpt_4o", "OPENAI_API_KEY_gpt_4o_mini", "OPENAI_API_KEY_gpt_5_mini"):
-                if env.get(candidate):
-                    env["OPENAI_API_KEY"] = env[candidate]
-                    break
+        # A model-specific key sourced from key.sh takes PRECEDENCE over an inherited
+        # OPENAI_API_KEY: a stale key left in the starting shell would otherwise shadow
+        # the fresh key.sh value and every LLM call 401s (the 07-07 contamination).
+        # Prefer the key matching LLM_MODEL, then any named candidate, then the raw var.
+        _model = str(env.get("LLM_MODEL", "") or "").strip().lower()
+        _model_slug = re.sub(r"[^a-z0-9]+", "_", _model).strip("_")
+        _candidates = []
+        if _model_slug:
+            _candidates.append(f"OPENAI_API_KEY_{_model_slug}")
+        _candidates += ["OPENAI_API_KEY_gpt_4o_mini", "OPENAI_API_KEY_gpt_4o", "OPENAI_API_KEY_gpt_5_mini"]
+        for candidate in _candidates:
+            if env.get(candidate):
+                env["OPENAI_API_KEY"] = env[candidate]
+                break
 
         return env
 
