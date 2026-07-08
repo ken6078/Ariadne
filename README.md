@@ -155,10 +155,10 @@ python -m py_compile aiguide_standalone/main.py \
   aiguide_standalone/strategies/testing.py \
   aiguide_standalone/strategies/exploration.py \
   aiguide_standalone/launcher.py \
-  aiguide_standalone/parallel_launcher.py
+  aiguide_standalone/agent_launcher.py
 
 python -m unittest \
   aiguide_standalone.tests.test_bfs_temac \
-  aiguide_standalone.tests.test_parallel_launcher \
+  aiguide_standalone.tests.test_agent_launcher \
   aiguide_standalone.tests.test_visual_overlay_similarity
 ```

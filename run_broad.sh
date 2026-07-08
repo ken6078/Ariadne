@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-key launch for the online-attention variants. Sources key.sh so the LLM key is
-# live (avoids the 401 contamination), then runs via parallel_launcher.
+# live (avoids the 401 contamination), then runs via agent_launcher.
 #
 # Usage:
 #   ./run_broad.sh [aut ...]                                  # default: online-attention-broad
@@ -20,7 +20,7 @@ AUTS="${*:-parabank}"
 
 echo "launching profile='$PROFILE' for: $AUTS  (60-min budget)"
 
-exec python3 parallel_launcher.py \
+exec python3 agent_launcher.py \
     --launch-mode sequential \
     --profile "$PROFILE" \
     --rule-min 60 --planning-min 0 --deep-min 0 \

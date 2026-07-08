@@ -6,7 +6,7 @@ hiddenimports += collect_submodules('psutil')
 
 
 a = Analysis(
-    ['parallel_launcher.py'],
+    ['agent_launcher.py'],
     pathex=['.'],
     binaries=[],
     datas=[],

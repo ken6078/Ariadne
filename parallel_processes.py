@@ -23,7 +23,7 @@ def find_running_agents(script_dir: Path) -> list[dict[str, Any]]:
 
     current_pid = os.getpid()
     script_pat = re.compile(
-        r"(^|/)(main\.py|run_aiguide_python\.sh|run_ablation\.sh|run_parallel_auts\.sh|run_parallel_headless_120_60_30\.sh|parallel_launcher\.py)(\s|$)"
+        r"(^|/)(main\.py|run_aiguide_python\.sh|run_ablation\.sh|run_parallel_auts\.sh|run_parallel_headless_120_60_30\.sh|agent_launcher\.py)(\s|$)"
     )
     for line in out.splitlines():
         parts = line.strip().split(None, 2)

@@ -145,8 +145,8 @@ def _resolve_script_dir() -> Path:
 SCRIPT_DIR = _resolve_script_dir()
 RESULTS_ROOT = SCRIPT_DIR / "results"
 PARALLEL_RUNS_ROOT = SCRIPT_DIR / "parallel_runs"
-GUI_STATE_PATH = SCRIPT_DIR / ".parallel_launcher_state.json"
-ACTIVE_RUNS_PATH = SCRIPT_DIR / ".parallel_launcher_active_runs.json"
+GUI_STATE_PATH = SCRIPT_DIR / ".agent_launcher_state.json"
+ACTIVE_RUNS_PATH = SCRIPT_DIR / ".agent_launcher_active_runs.json"
 AUTO_REFRESH_MS = 5_000
 PARALLEL_LAUNCH_STAGGER_SEC = 5
 
@@ -2508,7 +2508,19 @@ class ParallelLauncherGUI(tk.Tk):
     def _effective_profiles_for_launch(self) -> list[str]:
         if str(self.launch_mode_var.get() or "parallel") == "ablation-sequential":
             return self._selected_ablation_profiles()
-        return [self._detected_profile()]
+        # Prefer the clicked preset when feature-flag detection can't distinguish it: the
+        # -broad+role/+config/+auto variants share -broad's GUI feature flags (they differ
+        # only by profile-name-keyed env), so detection collapses them to online-attention-
+        # broad and the button choice is lost. If the current flags still detect as
+        # online-attention-broad and the user clicked one of those variants, honor it;
+        # once the user hand-edits flags away from that baseline, fall back to detection.
+        active = str(getattr(self, "_active_preset_name", "") or "")
+        detected = self._detected_profile()
+        _broad_variants = ("online-attention-broad", "online-attention-broad+role",
+                           "online-attention-broad+config", "online-attention-broad+auto")
+        if active in _broad_variants and detected == "online-attention-broad":
+            return [active]
+        return [detected]
 
     def _effective_repeat_count(self) -> int:
         if str(self.launch_mode_var.get() or "parallel") in {"sequential", "ablation-sequential"}:
@@ -2833,6 +2845,11 @@ class ParallelLauncherGUI(tk.Tk):
                 self.feat_vars[env_var].set(value)
         self._apply_preset_gui_overrides(name)
         self._apply_comparison_profile_modules(name)
+        # Remember the clicked preset. Variants that differ only by profile-name-keyed env
+        # (online-attention-broad+role/+config/+auto share -broad's GUI feature flags) are
+        # otherwise collapsed to a single detected profile at launch — the button choice
+        # would be lost. Cleared when the user hand-edits a feature flag (→ back to detect).
+        self._active_preset_name = name
         self._update_command_preview()
 
     def _apply_comparison_profile_modules(self, name: str) -> None:

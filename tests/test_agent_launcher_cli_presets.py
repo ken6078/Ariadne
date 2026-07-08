@@ -1,7 +1,7 @@
 try:
-    from parallel_launcher import _apply_cli_profile_modules, _feature_flags_for_profile
+    from agent_launcher import _apply_cli_profile_modules, _feature_flags_for_profile
 except ModuleNotFoundError:
-    from aiguide_standalone.parallel_launcher import _apply_cli_profile_modules, _feature_flags_for_profile
+    from aiguide_standalone.agent_launcher import _apply_cli_profile_modules, _feature_flags_for_profile
 
 
 def test_role_value_cli_profile_enables_expected_feature_flags():

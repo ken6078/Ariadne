@@ -54,7 +54,7 @@ def _env_or_value(name: str, value: Any, *, default: Any) -> str:
     """Preserve explicit process env when the CLI/GUI value is still default.
 
     The CLI parser uses ordinary defaults, so a caller can reasonably expect
-    `ENABLE_FOO=1 python parallel_launcher.py ...` to work.  Without this
+    `ENABLE_FOO=1 python agent_launcher.py ...` to work.  Without this
     helper, those defaults overwrite the environment before run_ablation.sh
     sees it.
     """
