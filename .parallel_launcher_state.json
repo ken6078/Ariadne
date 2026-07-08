@@ -20,7 +20,6 @@
     "online-attention-broad": false,
     "online-attention-broad+role": false,
     "online-attention-broad+config": false,
-    "online-attention-broad+auto": false,
     "full-llm": false
   },
   "frontier_priority_enabled": true,
@@ -97,8 +96,8 @@
     "ENABLE_WORKFLOW_COMMITMENT_POLICY": false,
     "ENABLE_ADAPTIVE_EXPLORATION_PROFILE": true,
     "ENABLE_FRONTIER_PRIORITY_POLICY": true,
-    "ENABLE_STUCK_FORM_SUBMIT_GUARD": true,
-    "ENABLE_LARGE_FORM_SUBMIT_FIRST": true,
+    "ENABLE_STUCK_FORM_SUBMIT_GUARD": false,
+    "ENABLE_LARGE_FORM_SUBMIT_FIRST": false,
     "ENABLE_SEED_URLS": false,
     "ENABLE_PRESEED": false,
     "ENABLE_SELF_BOOTSTRAP": true,

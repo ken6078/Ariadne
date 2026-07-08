@@ -255,7 +255,11 @@ _KEY_ABLATION_GUI_OVERRIDES = {
 }
 # LLM-hook profiles run the TEMAC-aligned 60-minute single-phase budget
 # (rule_min=60, planning_min=0), not the 20+20 default of the rule-based presets.
-for _llm_profile in ("aligned-planning", "online-attention", "full-llm"):
+# The online-attention-broad variants are LLM-hook profiles too — they were getting the
+# 20-20 default on a GUI button click; give them the same 60-0 budget.
+for _llm_profile in ("aligned-planning", "online-attention", "online-attention-broad",
+                     "online-attention-broad+role", "online-attention-broad+config",
+                     "online-attention-broad+auto", "full-llm"):
     if _llm_profile in _KEY_ABLATION_GUI_OVERRIDES:
         _KEY_ABLATION_GUI_OVERRIDES[_llm_profile].update({
             "rule_min": 60,
