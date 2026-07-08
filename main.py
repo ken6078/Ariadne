@@ -26780,6 +26780,16 @@ def run() -> int:
                             "deterministic_history_rescue_history": len(getattr(ctx, "_deterministic_history_rescue_history", []) or []),
                             "stuck_virtual_role_last": dict(getattr(ctx, "_stuck_virtual_role_last", {}) or {}),
                         },
+                        "config_switch": {
+                            "enabled": (os.environ.get("AGENTIC_LEVERS", "0").strip().lower() in ("1", "true", "yes", "on")
+                                        or os.environ.get("CONFIG_SWITCH_RESATURATION", "0").strip().lower() in ("1", "true", "yes", "on")),
+                            "current_mode": {str(k).split('.')[-1].lstrip('#'): str(v)
+                                             for k, v in (getattr(ctx, "_current_config_mode", {}) or {}).items()},
+                            "modes_seen": {str(k).split('.')[-1].lstrip('#'): sorted(v)
+                                           for k, v in (getattr(ctx, "_config_modes_seen", {}) or {}).items()},
+                            "capable_forms": len(getattr(ctx, "_config_capable_forms", set()) or set()),
+                            "lever_uses": int(getattr(ctx, "_agentic_lever_uses", 0) or 0),
+                        },
                         "workflow_opportunity": {
                             "enabled": bool(getattr(ctx, "enable_workflow_opportunity_actions", False)),
                             "attempts": int(getattr(ctx, "_workflow_opportunity_attempts", 0) or 0),

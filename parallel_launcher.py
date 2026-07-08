@@ -3302,6 +3302,8 @@ class ParallelLauncherGUI(tk.Tk):
             mem_lbl.pack(fill="x", pady=(2, 0))
             role_lbl = tk.Label(card, text="", bg=self.BG_INPUT, fg=self.ACCENT, font=self._font_small, anchor="w")
             # role row is only shown (packed) when the run reports role cycling
+            config_lbl = tk.Label(card, text="", bg=self.BG_INPUT, fg=self.ACCENT, font=self._font_small, anchor="w")
+            # config-mode row is only shown when the run reports config switching / agentic levers
 
             self._cards[run_key] = {
                 "exit": exit_lbl,
@@ -3313,6 +3315,7 @@ class ParallelLauncherGUI(tk.Tk):
                 "result": res_lbl,
                 "mem": mem_lbl,
                 "role": role_lbl,
+                "config": config_lbl,
                 "_mem_killed": False,
             }
 
@@ -3821,6 +3824,24 @@ class ParallelLauncherGUI(tk.Tk):
                     labels["role"].pack(fill="x", pady=(2, 0))
             elif labels["role"].winfo_ismapped():
                 labels["role"].pack_forget()
+
+            # --- config-mode status (parallel to role; shown when config switching is on) ---
+            cs = status.get("config_switch") if isinstance(status, dict) else None
+            if isinstance(cs, dict) and cs.get("enabled") and labels.get("config") is not None:
+                cur = cs.get("current_mode") or {}
+                seen = cs.get("modes_seen") or {}
+                if cur or seen:
+                    cur_txt = ", ".join(f"{k}={v}" for k, v in cur.items()) or "-"
+                    seen_txt = " | ".join(f"{k}:{'/'.join(v)}" for k, v in seen.items())
+                    labels["config"].config(
+                        text=f"Config: {cur_txt}    [tried: {seen_txt or '-'} | sweeps: {cs.get('lever_uses', 0)}]"
+                    )
+                    if not labels["config"].winfo_ismapped():
+                        labels["config"].pack(fill="x", pady=(2, 0))
+                elif labels["config"].winfo_ismapped():
+                    labels["config"].pack_forget()
+            elif labels.get("config") is not None and labels["config"].winfo_ismapped():
+                labels["config"].pack_forget()
 
         if self._run_state.get("launch_mode") in {"sequential", "ablation-sequential"}:
             pending_runs = [str(spec.get("run_key") or spec.get("aut") or "") for spec in self._run_state.get("pending_specs", [])]
