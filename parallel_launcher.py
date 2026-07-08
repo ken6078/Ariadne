@@ -3830,16 +3830,13 @@ class ParallelLauncherGUI(tk.Tk):
             if isinstance(cs, dict) and cs.get("enabled") and labels.get("config") is not None:
                 cur = cs.get("current_mode") or {}
                 seen = cs.get("modes_seen") or {}
-                if cur or seen:
-                    cur_txt = ", ".join(f"{k}={v}" for k, v in cur.items()) or "-"
-                    seen_txt = " | ".join(f"{k}:{'/'.join(v)}" for k, v in seen.items())
-                    labels["config"].config(
-                        text=f"Config: {cur_txt}    [tried: {seen_txt or '-'} | sweeps: {cs.get('lever_uses', 0)}]"
-                    )
-                    if not labels["config"].winfo_ismapped():
-                        labels["config"].pack(fill="x", pady=(2, 0))
-                elif labels["config"].winfo_ismapped():
-                    labels["config"].pack_forget()
+                cur_txt = ", ".join(f"{k}={v}" for k, v in cur.items()) or "(no mode committed yet)"
+                seen_txt = " | ".join(f"{k}:{'/'.join(v)}" for k, v in seen.items())
+                labels["config"].config(
+                    text=f"Config: {cur_txt}    [tried: {seen_txt or '-'} | sweeps: {cs.get('lever_uses', 0)} | forms: {cs.get('capable_forms', 0)}]"
+                )
+                if not labels["config"].winfo_ismapped():
+                    labels["config"].pack(fill="x", pady=(2, 0))
             elif labels.get("config") is not None and labels["config"].winfo_ismapped():
                 labels["config"].pack_forget()
 
