@@ -1169,3 +1169,21 @@ def test_register_window_startgame_gate(monkeypatch):
     # kill switch
     monkeypatch.setenv("REGISTER_WINDOW", "0")
     assert _m._in_register_window(_ctx(1)) is False
+
+
+def test_context_refresh_resets_login_guard_for_reauth():
+    """After a fresh context drops the session, the login guards reset so the post-
+    refresh re-auth is not blocked by 'already attempted'."""
+    from main import _perform_context_refresh
+    browser = SimpleNamespace(
+        hard_reset_context=lambda: None,
+        execute=lambda cmd: SimpleNamespace(success=True))
+    ctx = SimpleNamespace(
+        aut_url="http://x/parabank", runtime=SimpleNamespace(browser=browser),
+        _writes_since_ctx_refresh=5, _context_refresh_count=0,
+        _diversity_productive_since_refresh=0, _replay_requeue_hash={},
+        _post_login_landing_url="", _reland_after_login="",
+        _vault_login_attempted=True, _forced_login_attempts=6)
+    assert _perform_context_refresh(ctx, step=10) is True
+    assert ctx._vault_login_attempted is False       # guard cleared → re-auth can run
+    assert ctx._forced_login_attempts == 0

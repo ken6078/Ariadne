@@ -289,6 +289,8 @@ class AgentContext:
     _endgame_replay_done: bool = False        # one-shot: endgame replay sweep enqueued
     _endgame_replay_queue: List[str] = field(default_factory=list)  # visited pages left to re-render
     _register_window_refills: int = 0         # register-form re-fills done during the startgame window
+    _login_page_url: str = ""                 # canonical login page URL, recorded on sight
+    _forced_login_attempts: int = 0           # unconditional-login executions (bounded by FORCED_LOGIN_MAX)
     _diversity_productive_since_refresh: int = 0   # productive diversity rounds awaiting a harvest
     # Diversity navigate-bounce fuse + landing handshake + config-mode-switch payloads.
     _diversity_nav_attempts: Dict[str, int] = field(default_factory=dict)
@@ -4442,6 +4444,10 @@ def _perform_context_refresh(ctx: AgentContext, step: int) -> bool:
     ctx._context_refresh_count = int(getattr(ctx, "_context_refresh_count", 0) or 0) + 1
     ctx._writes_since_ctx_refresh = 0
     ctx._diversity_productive_since_refresh = 0
+    # The fresh context dropped the session — allow the login script to run again so the
+    # re-auth after the refresh isn't blocked by the "already attempted" guard.
+    ctx._vault_login_attempted = False
+    ctx._forced_login_attempts = 0
     # Fresh renders may change every page fingerprint → let replay re-queue them.
     ctx._replay_requeue_hash = {}
     _invalidate_snapshot_driver(ctx)
@@ -25260,6 +25266,28 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
         # the registration flow (which itself has coverage value) and
         # create its own account.
         # Flow: 1) look for register link  2) LLM scan  3) vault fallback
+        # Record the login page location whenever we're on one — the canonical URL to
+        # re-authenticate against (used by the context-refresh re-auth / re-land).
+        if p.has_login_form:
+            ctx._login_page_url = _normalize_url(str(p.url or ""))
+
+        # Unconditional login safety net: if we land on a login page and the registration
+        # window is NOT active (window over, or already registered/authenticated once),
+        # ALWAYS run the login script — do not let the vault-attempted guard or the Tier-3
+        # deferral leave the agent stranded on a login wall (the post-refresh re-auth
+        # case). Bounded by a per-run cap so a genuinely failing login can't loop forever.
+        if (p.has_login_form
+                and not _in_register_window(ctx)
+                and int(getattr(ctx, "_forced_login_attempts", 0) or 0) <
+                    int(os.environ.get("FORCED_LOGIN_MAX", "8") or 8)):
+            ctx._forced_login_attempts = int(getattr(ctx, "_forced_login_attempts", 0) or 0) + 1
+            ctx._vault_login_attempted = False   # clear the guard so the script re-runs
+            _log("ForcedLogin", f"on login page {ctx._login_page_url.rsplit('/', 1)[-1]} "
+                 f"(register window closed) — unconditionally executing login script "
+                 f"(attempt {ctx._forced_login_attempts})")
+            if _try_vault_login_fallback(ctx, p, reason="unconditional_login_on_login_page"):
+                return "CONTINUE"
+
         if (p.has_login_form
                 and ((not ctx._registration_attempted and not ctx._registration_found)
                      or _in_register_window(ctx))):
