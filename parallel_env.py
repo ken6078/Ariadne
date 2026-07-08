@@ -209,7 +209,12 @@ def make_common_env(
             "ENABLE_LOGIC_SENSING_LLM_ESCALATION": "1" if enable_logic_sensing_llm_escalation else "0",
             "ENABLE_WORKFLOW_SUCCESS_REFLECTION": "1" if enable_workflow_success_reflection else "0",
             "ENABLE_WORKFLOW_TODO_LEDGER": "1" if enable_workflow_todo_ledger else "0",
-            "ENABLE_STATE_TRANSITION_AWARENESS": "1" if enable_state_transition_awareness else "0",
+            # _env_or_value: an explicit ENABLE_STATE_TRANSITION_AWARENESS in the process
+            # env survives (the CLI default False would otherwise clobber it to "0" before
+            # the profile's _force even runs — a regression-hunt run couldn't force it on).
+            "ENABLE_STATE_TRANSITION_AWARENESS": _env_or_value(
+                "ENABLE_STATE_TRANSITION_AWARENESS",
+                "1" if enable_state_transition_awareness else "0", default="0"),
             "STATE_TRANSITION_STRICT_VERIFY": "1" if state_transition_strict_verify else "0",
             "STATE_TRANSITION_REVISIT_ATTEMPTS": str(max(1, int(state_transition_revisit_attempts))),
             "ENABLE_ROLE_VALUE_SWITCHING": "1" if enable_role_value_switching else "0",
