@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,17 @@ except ImportError:
     from launcher_config import SUPERVISOR_SAFE_OVERRIDES, apply_registry_env
 
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+def _resolve_script_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        _d = Path(sys.executable).resolve().parent
+        for _cand in (_d, *_d.parents):
+            if (_cand / "run_ablation.sh").exists():
+                return _cand
+        return _d
+    return Path(__file__).resolve().parent
+
+
+SCRIPT_DIR = _resolve_script_dir()
 AUTS = GUI_AUTS
 
 
@@ -658,12 +669,14 @@ def build_run_spec_for_aut(
     # no LLM flag is on, so the backend never initialises (planning/Phase 2 no-op).
     env = dict(env)
     if profile in ("online-attention", "online-attention-broad",
-                   "online-attention-broad+role", "full-llm"):
+                   "online-attention-broad+role", "online-attention-broad+config", "full-llm"):
         env.setdefault("LLM_PLANNING", "1")
         env.setdefault("ENABLE_ONLINE_ATTENTION_AUDIT", "1")
         env.setdefault("ENABLE_LLM_VALUE_ESCALATION", "1")
-        _broad = profile in ("online-attention-broad", "online-attention-broad+role")
+        _broad = profile in ("online-attention-broad", "online-attention-broad+role",
+                             "online-attention-broad+config")
         _role = profile == "online-attention-broad+role"
+        _config = profile == "online-attention-broad+config"
         # Form-focus split (for A/B experiments): 'online-attention' keeps the form-
         # dwelling submit guards; the '-broad' variants (or FORM_FOCUS=0) drop them so
         # the agent explores broadly instead of grinding forms. Form-focus = the stuck-form
@@ -681,6 +694,14 @@ def build_run_spec_for_aut(
         # a second role's code) breaks the single-role plateau.
         if _role:
             env.setdefault("ROLE_CYCLE_GENERAL", "1")
+        # Config-mode-switch ONLY for the '+config' variant: a committed enum-value delta
+        # on admin.htm (loanProcessor local/JMS/WS, accessMode SOAP/REST/JDBC) swaps in a
+        # PARALLEL IMPLEMENTATION STACK, so re-running billpay/transfer/loan under the new
+        # mode covers different backend code. Generic detection (symbolic enum delta, not
+        # entity-id); the payoff is concentrated on parabank (an enterprise-pattern demo).
+        # A/B '-broad' vs '-broad+config' to isolate that lever.
+        if _config:
+            env.setdefault("CONFIG_SWITCH_RESATURATION", "1")
         # State-change replay: after a resource create/edit (form OR widget) changes
         # world state, re-visit previously-seen pages whose rendered state evolved —
         # the deliberate, evidence-gated (coverage + ui_hash change-detection) form of

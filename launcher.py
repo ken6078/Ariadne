@@ -32,7 +32,17 @@ except ImportError:
 from glob import glob
 from urllib.request import urlopen
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+def _resolve_script_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        _d = Path(sys.executable).resolve().parent
+        for _cand in (_d, *_d.parents):
+            if (_cand / "run_ablation.sh").exists():
+                return _cand
+        return _d
+    return Path(__file__).resolve().parent
+
+
+SCRIPT_DIR = _resolve_script_dir()
 AUTO_REFRESH_MS = 5_000
 COUNTDOWN_REFRESH_MS = 1_000
 
@@ -923,6 +933,14 @@ PRESETS["online-attention-broad"] = dict(
 PRESETS["online-attention-broad+role"] = dict(
     PRESETS["online-attention-broad"],
 )
+# online-attention-broad+config: broad PLUS config-mode-switch (CONFIG_SWITCH_RESATURATION,
+# set in parallel_env). A committed enum-value delta on admin.htm (loanProcessor / access
+# mode) swaps in a parallel implementation stack; re-running flows under it covers
+# different backend code. parabank's dark-code lever (enterprise-pattern demo). A/B
+# against '-broad' to isolate it.
+PRESETS["online-attention-broad+config"] = dict(
+    PRESETS["online-attention-broad"],
+)
 # full-llm: the missing 2x2 cell — targeted task window (aligned-planning) AND
 # online attention audit BOTH on. Isolates whether the two LLM decision hooks
 # compose (additive) or are redundant/interfering, on top of the shared
@@ -960,6 +978,7 @@ KEY_ABLATION_PRESETS = (
     "online-attention",
     "online-attention-broad",
     "online-attention-broad+role",
+    "online-attention-broad+config",
     "full-llm",
 )
 
@@ -2478,7 +2497,7 @@ class AblationLauncher(tk.Tk):
         elif name == "full+audit":
             self.timeout_var.set(170)
             self._steps_spinbox.config(state="normal")
-        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "full-llm"):
+        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "full-llm"):
             # LLM-hook profiles run the TEMAC-aligned 60-minute budget.
             self.timeout_var.set(60)
             self._steps_spinbox.config(state="normal")

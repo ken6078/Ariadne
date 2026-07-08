@@ -18,6 +18,7 @@
     "aligned-planning": false,
     "online-attention": false,
     "online-attention-broad": false,
+    "online-attention-broad+role": false,
     "full-llm": false
   },
   "frontier_priority_enabled": true,
@@ -145,6 +146,6 @@
     "realworld": false,
     "gadael": false,
     "parabank": true,
-    "agilefant": true
+    "agilefant": false
   }
 }

@@ -13,6 +13,48 @@ from tkinter import messagebox, ttk, font as tkfont
 from typing import Any
 
 try:
+    import psutil
+except Exception:  # pragma: no cover - psutil should be present
+    psutil = None
+
+
+def _free_ram_mb() -> int:
+    """Currently available system RAM in MB (0 if psutil unavailable)."""
+    if psutil is None:
+        return 0
+    try:
+        return int(psutil.virtual_memory().available / (1024 * 1024))
+    except Exception:
+        return 0
+
+
+def _default_mem_guard_mb() -> int:
+    """Dynamic per-run memory-guard default derived from free RAM, leaving
+    headroom for the OS/desktop. Clamped to a sane [1200, 4000] MB window."""
+    avail = _free_ram_mb()
+    if avail <= 0:
+        return 2200
+    # leave ~2.5 GB headroom for OS + browser + other runs, then clamp
+    return max(1200, min(4000, avail - 2500))
+
+
+def _process_tree_rss_mb(pid: int) -> int:
+    """Resident memory (MB) of a process plus all descendants; 0 on failure."""
+    if psutil is None or not pid:
+        return 0
+    try:
+        proc = psutil.Process(int(pid))
+        rss = proc.memory_info().rss
+        for child in proc.children(recursive=True):
+            try:
+                rss += child.memory_info().rss
+            except Exception:
+                pass
+        return int(rss / (1024 * 1024))
+    except Exception:
+        return 0
+
+try:
     from .launcher import (
         ALWAYS_ON as GUI_ALWAYS_ON,
         AUTS as GUI_AUTS,
@@ -90,12 +132,86 @@ except ImportError:
     )
 
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+def _resolve_script_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        _d = Path(sys.executable).resolve().parent
+        for _cand in (_d, *_d.parents):
+            if (_cand / "run_ablation.sh").exists():
+                return _cand
+        return _d
+    return Path(__file__).resolve().parent
+
+
+SCRIPT_DIR = _resolve_script_dir()
 RESULTS_ROOT = SCRIPT_DIR / "results"
 PARALLEL_RUNS_ROOT = SCRIPT_DIR / "parallel_runs"
 GUI_STATE_PATH = SCRIPT_DIR / ".parallel_launcher_state.json"
+ACTIVE_RUNS_PATH = SCRIPT_DIR / ".parallel_launcher_active_runs.json"
 AUTO_REFRESH_MS = 5_000
 PARALLEL_LAUNCH_STAGGER_SEC = 5
+
+
+class _ReattachedProc:
+    """A lightweight stand-in for subprocess.Popen used when the launcher
+    re-attaches to a run that is still alive but was started by a previous
+    launcher session. It exposes only the interface the monitor loop needs
+    (pid / poll / returncode / terminate) and is backed by psutil."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = int(pid)
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        if self.returncode is not None:
+            return self.returncode
+        alive = False
+        if psutil is not None:
+            try:
+                alive = psutil.pid_exists(self.pid) and psutil.Process(self.pid).status() != psutil.STATUS_ZOMBIE
+            except Exception:
+                alive = False
+        if not alive:
+            self.returncode = 0
+        return self.returncode
+
+    def terminate(self) -> None:
+        if psutil is None:
+            return
+        try:
+            p = psutil.Process(self.pid)
+            for c in p.children(recursive=True):
+                try:
+                    c.terminate()
+                except Exception:
+                    pass
+            p.terminate()
+        except Exception:
+            pass
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        return self.poll()
+
+
+def _pid_alive_for_run(pid: int, run_tag: str) -> bool:
+    """True if pid is alive AND looks like this run (guards against PID reuse)."""
+    if psutil is None or not pid:
+        return False
+    try:
+        if not psutil.pid_exists(int(pid)):
+            return False
+        p = psutil.Process(int(pid))
+        if p.status() == psutil.STATUS_ZOMBIE:
+            return False
+        # validate identity: the run tag, or the known run scripts, in the cmdline/env
+        blob = " ".join(p.cmdline()) if p.cmdline() else ""
+        for child in p.children(recursive=True):
+            try:
+                blob += " " + " ".join(child.cmdline())
+            except Exception:
+                pass
+        return bool(run_tag and run_tag in blob) or "run_aiguide_python.sh" in blob or "run_ablation.sh" in blob or "main.py" in blob
+    except Exception:
+        return False
 
 AUTS = GUI_AUTS
 BENCHMARK_EVALUATION_AUTS = GUI_BENCHMARK_EVALUATION_AUTS
@@ -589,7 +705,7 @@ def _apply_cli_profile_modules(
     # off (and +role adds role cycling); those splits are applied later in
     # build_run_spec_for_aut. For every base-config decision here they must behave EXACTLY
     # like online-attention, so the A/B differs only in form focus / role cycling.
-    if profile in ("online-attention-broad", "online-attention-broad+role"):
+    if profile in ("online-attention-broad", "online-attention-broad+role", "online-attention-broad+config"):
         profile = "online-attention"
     values = {
         "slow_mo": slow_mo,
@@ -645,7 +761,7 @@ def _apply_cli_profile_modules(
         values["frontier_priority_early_steps"] = 240
         values["frontier_priority_stall_steps"] = 4
         values["frontier_priority_cooldown_steps"] = 1
-        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "state-transition", "resource-chain"}
+        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}
         if values["enable_role_cycle_exploration"]:
             values["role_cycle_mode"] = "stall"
             values["role_cycle_roles"] = "account,admin"
@@ -1366,6 +1482,9 @@ class ParallelLauncherGUI(tk.Tk):
         self._update_command_preview()
         self.after(50, self._init_canvas_width)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # After the UI is ready, detect AUT runs left alive by a previous
+        # launcher session and offer to re-attach/monitor them.
+        self.after(300, self._reattach_active_runs)
 
     def _setup_fonts(self) -> None:
         self._font_title = tkfont.Font(family="Helvetica", size=16, weight="bold")
@@ -1469,6 +1588,10 @@ class ParallelLauncherGUI(tk.Tk):
         self.llm_model_var = tk.StringVar(value=DEFAULT_LLM_MODEL)
         self.stop_existing_var = tk.BooleanVar(value=True)
         self.ablation_repeats_var = tk.IntVar(value=1)
+        # Per-run memory guard (MB, agent process-tree RSS). Default is derived
+        # from free RAM at startup; the GUI also enforces it live (red + kill).
+        self.mem_guard_var = tk.IntVar(value=_default_mem_guard_mb())
+        self.mem_autoexit_var = tk.BooleanVar(value=True)
         self.ablation_profile_vars = {
             name: tk.BooleanVar(value=False)
             for name in KEY_ABLATION_PRESETS
@@ -1618,6 +1741,39 @@ class ParallelLauncherGUI(tk.Tk):
             command=self._update_command_preview,
         )
         cb.pack(side="right")
+
+        memrow = tk.Frame(card, bg=self.BG_CARD)
+        memrow.pack(fill="x", pady=(8, 0))
+        tk.Label(memrow, text="Mem Guard (MB/run):", bg=self.BG_CARD, fg=self.FG_DIM, font=self._font_small).pack(side="left")
+        mem_spin = ttk.Spinbox(
+            memrow,
+            from_=512,
+            to=64000,
+            increment=100,
+            textvariable=self.mem_guard_var,
+            width=8,
+            command=self._update_command_preview,
+        )
+        mem_spin.pack(side="left", padx=(6, 8))
+        mem_spin.bind("<KeyRelease>", lambda _e: self._update_command_preview())
+        ttk.Button(memrow, text="Auto", style="Outline.TButton", width=5,
+                   command=self._reset_mem_guard_default).pack(side="left", padx=(0, 12))
+        mem_auto = tk.Checkbutton(
+            memrow,
+            text="Red + exit AUT on overflow",
+            variable=self.mem_autoexit_var,
+            bg=self.BG_CARD,
+            fg=self.FG,
+            selectcolor=self.BG_INPUT,
+            activebackground=self.BG_CARD,
+            activeforeground=self.ACCENT,
+            font=self._font_body,
+            highlightthickness=0,
+            bd=0,
+        )
+        mem_auto.pack(side="left")
+        self._free_ram_lbl = tk.Label(memrow, text=f"Free RAM: {_free_ram_mb()} MB", bg=self.BG_CARD, fg=self.FG_DIM, font=self._font_small, anchor="e")
+        self._free_ram_lbl.pack(side="right")
 
         row3 = tk.Frame(card, bg=self.BG_CARD)
         row3.pack(fill="x", pady=(8, 0))
@@ -2681,7 +2837,7 @@ class ParallelLauncherGUI(tk.Tk):
         by separate module checkboxes/spinboxes.  Keep those aligned so the
         quick preset buttons actually change the launched run.
         """
-        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "state-transition", "resource-chain"}:
+        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
             return
 
         # Comparison runs should not be slowed down by display delay unless the
@@ -2700,14 +2856,14 @@ class ParallelLauncherGUI(tk.Tk):
             self.workflow_opp_cooldown_var.set(40)
             return
 
-        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "state-transition", "resource-chain"}:
+        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
             self.frontier_priority_enabled_var.set(True)
             self.frontier_priority_early_min_var.set(30)
             self.frontier_priority_early_steps_var.set(240)
             self.frontier_priority_stall_steps_var.set(4)
             self.frontier_priority_cooldown_steps_var.set(1)
-            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "state-transition", "resource-chain"})
-            if name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "state-transition", "resource-chain"}:
+            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"})
+            if name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
                 self.role_cycle_mode_var.set("stall")
                 self.role_cycle_roles_var.set("account,admin")
                 self.role_cycle_min_step_var.set(80)
@@ -2839,6 +2995,15 @@ class ParallelLauncherGUI(tk.Tk):
             )
             env["ABLATION_PROFILE"] = profile_name
             env["STRATEGY_NAME"] = profile_name
+            # Memory guard: user-configurable per-run RSS ceiling. The agent
+            # self-trims at the soft limit; the GUI also enforces it live.
+            try:
+                _mem_soft = max(512, int(self.mem_guard_var.get()))
+            except Exception:
+                _mem_soft = _default_mem_guard_mb()
+            env["ENABLE_MEMORY_GUARD"] = "1"
+            env["MEMORY_GUARD_TREE_RSS_MB"] = str(_mem_soft)
+            env["MEMORY_GUARD_HARD_TREE_RSS_MB"] = str(int(_mem_soft * 1.15))
             run_specs.append(
                 _spec_with_run_metadata(
                     _build_run_spec_for_aut(
@@ -2860,6 +3025,167 @@ class ParallelLauncherGUI(tk.Tk):
         for var in self.aut_vars.values():
             var.set(False)
         self._update_command_preview()
+
+    def _reset_mem_guard_default(self) -> None:
+        """Recompute the memory-guard default from current free RAM."""
+        self.mem_guard_var.set(_default_mem_guard_mb())
+        _free_lbl = getattr(self, "_free_ram_lbl", None)
+        if _free_lbl is not None:
+            _free_lbl.config(text=f"Free RAM: {_free_ram_mb()} MB")
+        self._update_command_preview()
+
+    def _kill_run_for_memory(self, run_key: str, proc: "subprocess.Popen[str]", rss: int, limit: int) -> None:
+        """Terminate a run (and its process tree) that exceeded the memory ceiling."""
+        try:
+            if psutil is not None and proc and proc.pid:
+                parent = psutil.Process(proc.pid)
+                for child in parent.children(recursive=True):
+                    try:
+                        child.terminate()
+                    except Exception:
+                        pass
+                parent.terminate()
+                _gone, alive = psutil.wait_procs([parent], timeout=5) if hasattr(psutil, "wait_procs") else ([], [])
+                for p in alive:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+            elif proc:
+                proc.terminate()
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        try:
+            self._status_lbl.config(
+                text=f"{run_key}: stopped — memory {rss} MB exceeded {limit} MB ceiling",
+                foreground=self.RED,
+            )
+        except Exception:
+            pass
+
+    # ---- alive-run detection / detachment (survive launcher close) ----
+    def _persist_active_runs(self) -> None:
+        """Record still-running runs (pid + identity) so a future launcher
+        session can re-attach to them. Runs are spawned start_new_session=True,
+        so they already survive the launcher closing; this file lets the GUI
+        find and monitor them again."""
+        state = self._run_state
+        if not state:
+            return
+        procs: dict[str, subprocess.Popen[str]] = state.get("procs", {})
+        run_infos: dict[str, dict[str, Any]] = state.get("run_infos", {})
+        group_id = str(state.get("group_id") or "")
+        runs = []
+        for run_key, proc in procs.items():
+            try:
+                if proc.poll() is not None:
+                    continue
+            except Exception:
+                continue
+            info = run_infos.get(run_key, {})
+            runs.append(
+                {
+                    "run_key": run_key,
+                    "aut": str(info.get("aut") or run_key),
+                    "display_name": str(info.get("display_name") or run_key),
+                    "profile": str(info.get("profile") or ""),
+                    "pid": int(getattr(proc, "pid", 0) or 0),
+                    "run_tag": f"{group_id}_{run_key}",
+                    "started_at": info.get("started_at"),
+                }
+            )
+        try:
+            if runs:
+                ACTIVE_RUNS_PATH.write_text(
+                    json.dumps(
+                        {
+                            "group_id": group_id,
+                            "group_dir": str(state.get("group_dir") or ""),
+                            "launch_mode": str(state.get("launch_mode") or "parallel"),
+                            "started_at": state.get("started_at"),
+                            "runs": runs,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+            else:
+                self._clear_active_runs()
+        except Exception:
+            pass
+
+    def _clear_active_runs(self) -> None:
+        try:
+            ACTIVE_RUNS_PATH.unlink()
+        except Exception:
+            pass
+
+    def _reattach_active_runs(self) -> None:
+        """On startup, detect runs left alive by a previous session and, if the
+        user agrees, rebuild the monitor to track them (memory guard, coverage,
+        role status all resume). Does not resume a sequential queue — only the
+        currently-alive runs are monitored."""
+        if self._run_state or not ACTIVE_RUNS_PATH.exists():
+            return
+        try:
+            data = json.loads(ACTIVE_RUNS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        alive = [r for r in data.get("runs", []) if _pid_alive_for_run(int(r.get("pid") or 0), str(r.get("run_tag") or ""))]
+        if not alive:
+            self._clear_active_runs()
+            return
+        names = ", ".join(str(r.get("display_name") or r.get("run_key")) for r in alive)
+        try:
+            resume = messagebox.askyesno(
+                "Re-attach to running AUTs",
+                f"Detected {len(alive)} AUT run(s) still alive from a previous session:\n\n{names}\n\nRe-attach and monitor them?",
+            )
+        except Exception:
+            resume = True
+        if not resume:
+            return
+        procs: dict[str, subprocess.Popen[str]] = {}
+        run_infos: dict[str, dict[str, Any]] = {}
+        run_order: list[str] = []
+        for r in alive:
+            rk = str(r.get("run_key"))
+            procs[rk] = _ReattachedProc(int(r.get("pid")))
+            run_infos[rk] = {
+                "run_key": rk,
+                "aut": str(r.get("aut") or rk),
+                "profile": str(r.get("profile") or ""),
+                "repeat_index": 1,
+                "repeat_total": 1,
+                "display_name": str(r.get("display_name") or rk),
+                "started_at": r.get("started_at") or time.time(),
+                "final_snapshot": None,
+            }
+            run_order.append(rk)
+        group_dir = Path(str(data.get("group_dir") or (PARALLEL_RUNS_ROOT / str(data.get("group_id") or "reattached"))))
+        self._run_state = {
+            "group_id": str(data.get("group_id") or "reattached"),
+            "group_dir": group_dir,
+            "launch_mode": "parallel",
+            "procs": procs,
+            "run_infos": run_infos,
+            "run_order": run_order,
+            "previous_cov": {},
+            "pending_specs": [],
+            "completed_runs": [],
+            "started_at": data.get("started_at") or time.time(),
+            "snapshot_log": group_dir / "snapshots.jsonl",
+            "log_handles": [],
+        }
+        self._render_cards()
+        try:
+            self._status_lbl.config(text=f"Re-attached to {len(alive)} running AUT(s)", foreground=self.GREEN)
+        except Exception:
+            pass
+        self._schedule_refresh()
 
     def _truncate(self, value: str, limit: int = 88) -> str:
         if len(value) <= limit:
@@ -2905,6 +3231,10 @@ class ParallelLauncherGUI(tk.Tk):
             url_lbl.pack(fill="x", pady=(2, 0))
             res_lbl = tk.Label(card, text="Result: -", bg=self.BG_INPUT, fg=self.FG_DIM, font=self._font_small, anchor="w")
             res_lbl.pack(fill="x", pady=(2, 0))
+            mem_lbl = tk.Label(card, text="Mem: -", bg=self.BG_INPUT, fg=self.FG, font=self._font_body, anchor="w")
+            mem_lbl.pack(fill="x", pady=(2, 0))
+            role_lbl = tk.Label(card, text="", bg=self.BG_INPUT, fg=self.ACCENT, font=self._font_small, anchor="w")
+            # role row is only shown (packed) when the run reports role cycling
 
             self._cards[run_key] = {
                 "exit": exit_lbl,
@@ -2914,6 +3244,9 @@ class ParallelLauncherGUI(tk.Tk):
                 "info4": info4,
                 "url": url_lbl,
                 "result": res_lbl,
+                "mem": mem_lbl,
+                "role": role_lbl,
+                "_mem_killed": False,
             }
 
     def _build_cli_preview(self) -> str:
@@ -3334,6 +3667,10 @@ class ParallelLauncherGUI(tk.Tk):
         snapshots = _gather_run_snapshots(self._run_state)
         _write_snapshot_log(self._run_state["snapshot_log"], snapshots)
         self._elapsed_lbl.config(text=f"Elapsed: {_format_duration(time.time() - started_at)}")
+        _free_lbl = getattr(self, "_free_ram_lbl", None)
+        if _free_lbl is not None:
+            _free_lbl.config(text=f"Free RAM: {_free_ram_mb()} MB")
+        self._persist_active_runs()
         snapshot_map = {str(snap.get("run_key") or snap["aut"]): snap for snap in snapshots}
 
         for snap in snapshots:
@@ -3381,6 +3718,43 @@ class ParallelLauncherGUI(tk.Tk):
             labels["url"].config(text=f"URL: {self._truncate(str(status.get('url', '-')), 120)}")
             labels["result"].config(text=f"Result: {self._truncate(snap.get('results_dir') or '-', 120)}")
 
+            # --- live per-AUT memory guard (GUI enforcement) ---
+            try:
+                mem_limit = max(1, int(self.mem_guard_var.get()))
+            except Exception:
+                mem_limit = _default_mem_guard_mb()
+            proc = procs.get(run_key)
+            running = bool(proc and proc.poll() is None)
+            if labels.get("_mem_killed"):
+                labels["mem"].config(text=f"Mem: STOPPED — exceeded {mem_limit} MB ceiling", fg=self.RED)
+            elif running and snap.get("pid"):
+                rss = _process_tree_rss_mb(snap["pid"])
+                over = rss > mem_limit
+                labels["mem"].config(
+                    text=f"Mem: {rss} MB / {mem_limit} MB" + ("   ⚠ OVER LIMIT" if over else ""),
+                    fg=(self.RED if over else self.FG),
+                )
+                if over and self.mem_autoexit_var.get():
+                    self._kill_run_for_memory(run_key, proc, rss, mem_limit)
+                    labels["_mem_killed"] = True
+                    labels["exit"].config(text="MEM-KILL", fg=self.RED)
+            elif not running and not labels.get("_mem_killed"):
+                labels["mem"].config(text="Mem: -", fg=self.FG_DIM)
+
+            # --- role status (only when the run reports role cycling enabled) ---
+            rc = status.get("role_cycle") if isinstance(status, dict) else None
+            if isinstance(rc, dict) and rc.get("enabled"):
+                cur = rc.get("current_role") or "-"
+                roles = rc.get("configured_roles") or []
+                switches = rc.get("switches", 0)
+                labels["role"].config(
+                    text=f"Role: {cur}    [roles: {', '.join(map(str, roles)) or '-'} | switches: {switches}]"
+                )
+                if not labels["role"].winfo_ismapped():
+                    labels["role"].pack(fill="x", pady=(2, 0))
+            elif labels["role"].winfo_ismapped():
+                labels["role"].pack_forget()
+
         if self._run_state.get("launch_mode") in {"sequential", "ablation-sequential"}:
             pending_runs = [str(spec.get("run_key") or spec.get("aut") or "") for spec in self._run_state.get("pending_specs", [])]
             completed_runs = set(self._run_state.get("completed_runs", []))
@@ -3422,6 +3796,7 @@ class ParallelLauncherGUI(tk.Tk):
                 foreground=self.RED if failed else self.GREEN,
             )
             self._close_log_handles()
+            self._clear_active_runs()
             if self._monitor_refresh_id:
                 self.after_cancel(self._monitor_refresh_id)
                 self._monitor_refresh_id = None
@@ -3528,8 +3903,11 @@ class ParallelLauncherGUI(tk.Tk):
         self._status_lbl.config(text="Stopped all AUTs", foreground=self.YELLOW)
 
     def _on_close(self) -> None:
+        # Closing the launcher must NOT kill live AUT runs — they are detached
+        # (start_new_session=True) and keep running. Persist their pids so the
+        # next launcher session can detect and re-attach to them.
         self._save_gui_state()
-        self._stop_active_run()
+        self._persist_active_runs()
         self.destroy()
 
 

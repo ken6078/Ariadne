@@ -1299,3 +1299,27 @@ def test_three_online_attention_variants_distinct():
     # registration window + saturation identical across all three
     for k in ("REGISTER_WINDOW", "WRITE_SATURATION_GATE", "LLM_PLANNING", "STATE_CHANGE_REPLAY_ENDGAME"):
         assert base.get(k) == broad.get(k) == role.get(k), f"{k} should match across variants"
+
+
+def test_online_attention_config_variant():
+    """online-attention-broad+config = broad + config-mode-switch (admin.htm parallel
+    implementation stacks). Distinct from +role; both are broad with one extra lever."""
+    from launcher import KEY_ABLATION_PRESETS
+    from parallel_env import make_common_env, build_run_spec_for_aut
+    assert "online-attention-broad+config" in KEY_ABLATION_PRESETS
+    c = make_common_env(rule_min=60, planning_min=0, deep_min=0, max_steps=99997,
+                        headed=False, enable_seed_urls=False)
+    def _e(p):
+        return build_run_spec_for_aut(aut_name="parabank", env=dict(c), profile=p).get("env", {})
+    broad, role, config = _e("online-attention-broad"), _e("online-attention-broad+role"), _e("online-attention-broad+config")
+    # config lever on only in +config
+    assert broad.get("CONFIG_SWITCH_RESATURATION") in (None, "0")
+    assert role.get("CONFIG_SWITCH_RESATURATION") in (None, "0")
+    assert config.get("CONFIG_SWITCH_RESATURATION") == "1"
+    # +config does NOT turn on role cycling, +role does NOT turn on config — orthogonal
+    assert config.get("ROLE_CYCLE_GENERAL") in (None, "0")
+    assert role.get("ROLE_CYCLE_GENERAL") == "1"
+    # both are broad (form focus off), same base
+    assert config["FORM_FOCUS"] == role["FORM_FOCUS"] == "0"
+    for k in ("REGISTER_WINDOW", "WRITE_SATURATION_GATE", "LLM_PLANNING"):
+        assert broad.get(k) == role.get(k) == config.get(k)

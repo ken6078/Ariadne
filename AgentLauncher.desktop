@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Launcher
+Comment=AIGuide parallel AUT launcher (memory guard + reattach)
+Exec=/home/maple/AgentOccam/aiguide_standalone/dist/agent-launcher
+Path=/home/maple/AgentOccam/aiguide_standalone
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Development;Utility;
