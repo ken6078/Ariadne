@@ -1065,3 +1065,41 @@ def test_context_refresh_relands_on_post_login_page():
     assert calls[0] == "reset"
     assert ("nav", "http://x/parabank") in calls              # root first → login wall
     assert ctx._reland_after_login == "http://x/parabank/overview.htm"   # re-land queued
+
+
+def test_coverage_aware_write_saturation(monkeypatch):
+    """Coverage-aware saturation (07-08): a form saturates only after N consecutive
+    commits add NO line coverage — not a raw count. A still-productive form (each commit
+    grows coverage) never saturates; a spent one (parabank 2nd createAccount) does.
+    Generalizes across AUTs with no per-form tuning."""
+    import main as _m
+    monkeypatch.setenv("WRITE_SATURATION_GATE", "1")
+    url = "http://x/parabank/openaccount.htm"
+    key = _m._write_saturation_key(url)
+    ctx = SimpleNamespace(_committed_write_urls={}, _diversity_exempt=set(),
+                          _write_cov_progress={})
+    # no commits yet → not saturated
+    assert _m._is_write_saturated(ctx, url, limit=2) is False
+    # 3 productive commits (coverage grew each) → still not saturated
+    ctx._write_cov_progress[key] = {"no_gain": 0, "cov_at_gain": 30.0}
+    assert _m._is_write_saturated(ctx, url, limit=2) is False
+    # 2 consecutive no-gain commits → saturated
+    ctx._write_cov_progress[key] = {"no_gain": 2, "cov_at_gain": 30.0}
+    assert _m._is_write_saturated(ctx, url, limit=2) is True
+    # 1 no-gain is below the limit
+    ctx._write_cov_progress[key] = {"no_gain": 1, "cov_at_gain": 30.0}
+    assert _m._is_write_saturated(ctx, url, limit=2) is False
+    # diversity-exempt form never saturates
+    ctx._write_cov_progress[key] = {"no_gain": 9, "cov_at_gain": 30.0}
+    ctx._diversity_exempt = {key}
+    assert _m._is_write_saturated(ctx, url, limit=2) is False
+    # gate off → never saturates
+    ctx._diversity_exempt = set()
+    monkeypatch.setenv("WRITE_SATURATION_GATE", "0")
+    assert _m._is_write_saturated(ctx, url, limit=2) is False
+    # count-mode restores raw-count behaviour
+    monkeypatch.setenv("WRITE_SATURATION_GATE", "1")
+    monkeypatch.setenv("WRITE_SATURATION_COUNT_MODE", "1")
+    ctx._write_cov_progress = {}
+    ctx._committed_write_urls[key] = 2
+    assert _m._is_write_saturated(ctx, url, limit=2) is True

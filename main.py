@@ -292,6 +292,9 @@ class AgentContext:
     _diversity_expect_target: str = ""
     _pending_enum_payload: Dict[str, Dict[str, str]] = field(default_factory=dict)
     _committed_enum_payload: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    # Coverage-aware write saturation: per-form {no_gain: consecutive commits w/o coverage
+    # gain, cov_at_gain: line% at the last gaining commit}.
+    _write_cov_progress: Dict[str, Dict[str, float]] = field(default_factory=dict)
     # Navigation dedup — "url|selector" pairs marked EXPLORED
     _explored_nav: set = field(default_factory=set)
     # DEAD_END detection
@@ -17731,15 +17734,18 @@ def _write_saturation_key(url: str) -> str:
 
 def _is_write_saturated(ctx: AgentContext, url: str,
                         limit: int = _WRITE_SATURATION_LIMIT) -> bool:
-    """True once this URL has successfully committed >= `limit` writes.  Used to
-    stop StuckForm / AblationProbe from resurrecting an already-exercised write
-    form so the step budget flows to unexplored surfaces (breadth-first).
+    """True once this URL's write path has stopped paying off. Used to stop StuckForm /
+    AblationProbe from resurrecting an exercised write form so the step budget flows to
+    unexplored surfaces (breadth-first).
 
-    DEFAULT OFF (opt-in via WRITE_SATURATION_GATE=1): the binary saturation gate was a
-    net regression — 'efficiently' retiring committed forms made the agent recognise
-    'done' and STALL (20-27%), whereas the busy/redundant reuse-FK behaviour kept it
-    productive (30-31%). The right fix is a graded weight, not a hard lock; until that
-    lands, the gate stays off so we keep the higher, busier baseline."""
+    COVERAGE-AWARE (opt-in WRITE_SATURATION_GATE=1): a form saturates only after `limit`
+    CONSECUTIVE commits that added no line coverage — not a raw commit count. This is the
+    generalized fix for the earlier regression (a hard count cap retired agilefant's
+    still-productive resource-create forms too). parabank's 2nd createAccount adds nothing
+    → saturates fast; agilefant's story-create keeps rendering new backlog code → never
+    saturates while it pays off. No per-AUT limit; the coverage signal decides. Kill
+    switch WRITE_SATURATION_GATE=0 (default). WRITE_SATURATION_COUNT_MODE=1 restores the
+    old raw-count behaviour for comparison."""
     if os.environ.get("WRITE_SATURATION_GATE", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return False
     key = _write_saturation_key(url)
@@ -17749,7 +17755,13 @@ def _is_write_saturated(ctx: AgentContext, url: str,
     # re-submitted with rotated values to hit new branches — exempt it from saturation.
     if key in getattr(ctx, "_diversity_exempt", set()):
         return False
-    return ctx._committed_write_urls.get(key, 0) >= limit
+    if os.environ.get("WRITE_SATURATION_COUNT_MODE", "0").strip().lower() in ("1", "true", "yes", "on"):
+        return ctx._committed_write_urls.get(key, 0) >= limit
+    prog = getattr(ctx, "_write_cov_progress", {}) or {}
+    st = prog.get(key)
+    if not st:
+        return False
+    return int(st.get("no_gain", 0)) >= limit
 
 
 _DIVERSITY_MAX_ROUNDS = 6    # hard cap ~ the equivalence-class count a field cycles

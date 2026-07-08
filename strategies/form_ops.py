@@ -2265,6 +2265,26 @@ def _record_submit_write_effect(ctx: AgentContext, from_result: Any = None) -> N
             ctx._committed_write_urls[key] = ctx._committed_write_urls.get(key, 0) + 1
             _log("SubmitEffect", f"Write-path commits on {key.rsplit('/',1)[-1]}: "
                  f"{ctx._committed_write_urls[key]}")
+            # Coverage-aware saturation bookkeeping (generalizes the raw count cap): track
+            # how many consecutive commits on this form added NO coverage. A form whose
+            # commits keep paying off (agilefant story-create rendering new backlog code)
+            # never saturates; one that stopped (parabank's 2nd+ createAccount) does. No
+            # per-AUT limit — the coverage signal decides.
+            try:
+                _cov_now = float(ctx.runtime.blackbox_coverage_tracker.current_line_pct())
+            except Exception:
+                _cov_now = 0.0
+            _prog = getattr(ctx, "_write_cov_progress", None)
+            if not isinstance(_prog, dict):
+                ctx._write_cov_progress = {}
+                _prog = ctx._write_cov_progress
+            _st = _prog.get(key) or {"no_gain": 0, "cov_at_gain": -1.0}
+            if _st["cov_at_gain"] < 0 or _cov_now > _st["cov_at_gain"] + 1e-6:
+                _st["no_gain"] = 0                 # this commit advanced coverage
+                _st["cov_at_gain"] = _cov_now
+            else:
+                _st["no_gain"] = int(_st.get("no_gain", 0)) + 1
+            _prog[key] = _st
             _detect_config_mode_switch(ctx, key)
     else:
         _log("SubmitEffect", "Submit produced no write side-effect (candidate silent no-op)")

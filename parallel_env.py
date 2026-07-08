@@ -664,8 +664,17 @@ def build_run_spec_for_aut(
         # Force (not setdefault): ENABLE_STATE_TRANSITION_AWARENESS is pre-seeded to "0"
         # by the GUI feature-flag defaults, so setdefault would no-op and leave the
         # replay subsystem gated off. The online-attention profile explicitly wants it on.
-        env["ENABLE_STATE_TRANSITION_AWARENESS"] = "1"
-        env["STATE_CHANGE_REPLAY"] = "1"
+        # Bisection override: the profile forces these on, but an explicit env value
+        # ("0"/"1") passed by the caller wins, so a regression-hunt run can strip them
+        # without a source edit (e.g. ENABLE_STATE_TRANSITION_AWARENESS=0 ...).
+        def _force(key: str, on: str = "1") -> None:
+            v = str(env.get(key, "")).strip().lower()
+            env[key] = "0" if v in ("0", "false", "no", "off") else ("1" if v in ("1", "true", "yes", "on") else on)
+        # Regression hunt (07-08, LLM-alive): state-transition awareness + replay cost
+        # ~2 pts (they re-queue visited pages, stealing early-exploration steps), so they
+        # default OFF now. Caller can still force on for experiments.
+        _force("ENABLE_STATE_TRANSITION_AWARENESS", on="0")
+        _force("STATE_CHANGE_REPLAY", on="0")
         # Graceful context refresh, SPARSE tuning. Measured yield is +0.5–1.5 per
         # refresh (fresh render of evolved state) — worth having, but frequent
         # refreshes bleed the step budget on re-logins. Schedule only after the world
@@ -681,15 +690,17 @@ def build_run_spec_for_aut(
         # the full account list) so the harvest actually hits the evolved render.
         env.setdefault("CONTEXT_REFRESH_ENDGAME_ONLY", "1")
         env.setdefault("CONTEXT_REFRESH_MIN_ELAPSED_SEC", "300")
-        # 2026-07-07 baseline restoration: WRITE_SATURATION_GATE / INPUT_DIVERSITY /
-        # CONFIG_SWITCH_RESATURATION are NET-NEGATIVE at run level despite working as
-        # designed (agilefant fell 35.8-37.4 → 31.7, parabank 31.5 → 24-26 with them
-        # forced on: saturation retires redundant writes that the valid-value baseline
-        # was earning coverage with, diversity burns steps on campaigns whose measured
-        # coverage yield is below the baseline's, config-switch never fired
-        # productively). They stay implemented + default-OFF; opt in per-run via env
-        # for targeted experiments, e.g. INPUT_DIVERSITY=1 python parallel_launcher.py.
-        env.setdefault("WRITE_SATURATION_GATE", "0")
+        # Coverage-aware write saturation, ON by default (07-08 regression hunt, LLM
+        # alive): once commit detection was fixed, the agent flooded on redundant writes
+        # (25× createAccount, 0 new lines each, spawning detail-page churn) and pace fell
+        # 28→23. Saturation retires a form only after WRITE_SATURATION_LIMIT consecutive
+        # commits add NO coverage — parabank's 2nd createAccount saturates, agilefant's
+        # still-productive story-create does not (coverage-aware, not a raw count → no
+        # per-AUT tuning). This recovered parabank to 28.9%@17min (= the 31.5 baseline
+        # pace). Earlier "saturation net-negative" verdict was from LLM-dead (401) runs.
+        env.setdefault("WRITE_SATURATION_GATE", "1")
+        # INPUT_DIVERSITY / CONFIG_SWITCH stay OFF: their measured yield never beat the
+        # step cost. Implemented + opt-in via env for targeted experiments.
         env.setdefault("INPUT_DIVERSITY", "0")
         env.setdefault("CONFIG_SWITCH_RESATURATION", "0")
         if profile == "full-llm":
