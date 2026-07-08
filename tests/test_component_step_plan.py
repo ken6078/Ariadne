@@ -1103,3 +1103,47 @@ def test_coverage_aware_write_saturation(monkeypatch):
     ctx._write_cov_progress = {}
     ctx._committed_write_urls[key] = 2
     assert _m._is_write_saturated(ctx, url, limit=2) is True
+
+
+def test_endgame_replay_enqueues_visited_pages_in_final_window(monkeypatch):
+    """Endgame replay is a fixed end-of-run sweep (not event-driven): once the run is in
+    the final REPLAY_ENDGAME_MIN window it queues every visited data page (skipping
+    auth/logout/current) for a one-shot re-render. Outside the window nothing queues;
+    it fires only once."""
+    import time as _t
+    import main as _m
+    monkeypatch.setenv("STATE_CHANGE_REPLAY_ENDGAME", "1")
+    monkeypatch.setenv("REPLAY_ENDGAME_MIN", "8")
+    monkeypatch.setenv("TIMEOUT_MIN", "60")
+    def _ctx(elapsed_min):
+        return SimpleNamespace(
+            _visited_links={
+                "http://x/agilefant/editProduct.action?productId=5",
+                "http://x/agilefant/backlog.action?id=3",
+                "http://x/agilefant/login.jsp",         # auth → skipped
+                "http://x/agilefant/j_spring_security_logout",  # logout → skipped
+                "http://x/agilefant/dashboard.action",  # == current → skipped
+            },
+            _last_good_url="http://x/agilefant/dashboard.action",
+            _endgame_replay_done=False, _endgame_replay_queue=[],
+            _run_start_time=_t.time() - elapsed_min * 60)
+    # plenty of time left → nothing enqueued
+    ctx = _ctx(elapsed_min=30)
+    _m._maybe_enqueue_endgame_replay(ctx)
+    assert ctx._endgame_replay_queue == [] and ctx._endgame_replay_done is False
+    # inside the final 8 min → sweep queued, auth/logout/current excluded
+    ctx = _ctx(elapsed_min=53)
+    _m._maybe_enqueue_endgame_replay(ctx)
+    assert ctx._endgame_replay_done is True
+    q = ctx._endgame_replay_queue
+    assert any("editProduct" in u for u in q) and any("backlog" in u for u in q)
+    assert not any("login" in u or "logout" in u or "dashboard" in u for u in q)
+    # one-shot: a second call does not re-enqueue
+    ctx._endgame_replay_queue = []
+    _m._maybe_enqueue_endgame_replay(ctx)
+    assert ctx._endgame_replay_queue == []
+    # kill switch
+    monkeypatch.setenv("STATE_CHANGE_REPLAY_ENDGAME", "0")
+    ctx2 = _ctx(elapsed_min=55)
+    _m._maybe_enqueue_endgame_replay(ctx2)
+    assert ctx2._endgame_replay_done is False

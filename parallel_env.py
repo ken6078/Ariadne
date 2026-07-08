@@ -675,11 +675,14 @@ def build_run_spec_for_aut(
         def _force(key: str, on: str = "1") -> None:
             v = str(env.get(key, "")).strip().lower()
             env[key] = "0" if v in ("0", "false", "no", "off") else ("1" if v in ("1", "true", "yes", "on") else on)
-        # Regression hunt (07-08, LLM-alive): state-transition awareness + replay cost
-        # ~2 pts (they re-queue visited pages, stealing early-exploration steps), so they
-        # default OFF now. Caller can still force on for experiments.
+        # Regression hunt (07-08, LLM-alive): the EVENT-DRIVEN mid-run replay cost ~2 pts
+        # (it re-queued visited pages after every write, stealing early-exploration steps),
+        # so state-transition awareness + mid-run replay default OFF. Replay instead runs
+        # as a fixed END-OF-RUN sweep (STATE_CHANGE_REPLAY_ENDGAME) — no mid-run cost, and
+        # apps with state-dependent rendering (agilefant) still get the harvest.
         _force("ENABLE_STATE_TRANSITION_AWARENESS", on="0")
         _force("STATE_CHANGE_REPLAY", on="0")
+        env.setdefault("STATE_CHANGE_REPLAY_ENDGAME", "1")
         # Graceful context refresh, SPARSE tuning. Measured yield is +0.5–1.5 per
         # refresh (fresh render of evolved state) — worth having, but frequent
         # refreshes bleed the step budget on re-logins. Schedule only after the world

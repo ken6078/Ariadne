@@ -286,6 +286,8 @@ class AgentContext:
     _endgame_ctx_refresh_done: bool = False   # one-shot final harvest near timeout
     _post_login_landing_url: str = ""         # first page seen after login (richest render target)
     _reland_after_login: str = ""             # after a refresh, re-land here once re-authenticated
+    _endgame_replay_done: bool = False        # one-shot: endgame replay sweep enqueued
+    _endgame_replay_queue: List[str] = field(default_factory=list)  # visited pages left to re-render
     _diversity_productive_since_refresh: int = 0   # productive diversity rounds awaiting a harvest
     # Diversity navigate-bounce fuse + landing handshake + config-mode-switch payloads.
     _diversity_nav_attempts: Dict[str, int] = field(default_factory=dict)
@@ -4545,6 +4547,46 @@ def _maybe_schedule_context_refresh(ctx: AgentContext) -> None:
             f"endgame harvest: forcing final fresh context with {remaining_min:.1f}min left "
             f"({ctx._writes_since_ctx_refresh} unharvested write(s))",
         )
+
+
+def _maybe_enqueue_endgame_replay(ctx: AgentContext) -> None:
+    """Endgame replay phase (fixed end-of-run, NOT event-driven mid-run). Mid-run replay
+    re-queued visited pages after every write, stealing exploration steps — a net loss on
+    apps whose pages don't re-render with state (parabank). Instead, once, in the final
+    REPLAY_ENDGAME_MIN minutes, sweep every visited data page: apps WITH state-dependent
+    rendering (agilefant burndown/backlog after story edits) light up new code on the
+    revisit; apps without just re-render the same lines (cheap, no harm). Coverage decides
+    per page; no per-AUT tuning. Like the pre-login registration window — a bounded phase
+    with one job. Kill switch STATE_CHANGE_REPLAY_ENDGAME=0.
+
+    Runs its sweep BEFORE the context-refresh endgame (wider window) so re-renders happen
+    on the warm session first, then the fresh-context harvest closes out."""
+    if os.environ.get("STATE_CHANGE_REPLAY_ENDGAME", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    if getattr(ctx, "_endgame_replay_done", False):
+        return
+    window_min = float(os.environ.get("REPLAY_ENDGAME_MIN", "8") or 8)
+    timeout_min = float(os.environ.get("TIMEOUT_MIN", "0") or 0)
+    start = float(getattr(ctx, "_run_start_time", 0.0) or 0.0)
+    if window_min <= 0 or timeout_min <= 0 or not start:
+        return
+    remaining_min = timeout_min - (time.time() - start) / 60.0
+    if remaining_min > window_min:
+        return
+    from core.classifiers import is_logout_url as _is_logout_url
+    from strategies.form_ops import _AUTH_URL_RE as _auth_re
+    cur = _normalize_url(str(getattr(ctx, "_last_good_url", "") or ""))
+    queue: List[str] = []
+    for vu in sorted(getattr(ctx, "_visited_links", set()) or set()):
+        vn = _normalize_url(vu)
+        if not vn or vn == cur or _is_logout_url(vn) or _auth_re.search(vn):
+            continue
+        queue.append(vn)
+    ctx._endgame_replay_done = True
+    ctx._endgame_replay_queue = queue
+    if queue:
+        _log("Replay", f"endgame replay: sweeping {len(queue)} visited page(s) with "
+             f"{remaining_min:.1f}min left — state-evolved pages re-render for coverage")
 
 
 # ---------------------------------------------------------------------------
@@ -26118,6 +26160,21 @@ def run() -> int:
             if getattr(ctx, "_pending_context_refresh", False):
                 ctx._pending_context_refresh = False
                 _perform_context_refresh(ctx, step)
+            # Endgame replay: enqueue the sweep once in the final window, then consume one
+            # visited page per step (re-render for coverage). Runs before the loop's normal
+            # observe so this step's work is the revisit.
+            _maybe_enqueue_endgame_replay(ctx)
+            _replay_q = getattr(ctx, "_endgame_replay_queue", None)
+            if _replay_q:
+                _replay_url = _replay_q.pop(0)
+                try:
+                    ctx.runtime.browser.execute(ActionCommand(
+                        goal_id="endgame_replay", action_name="navigate",
+                        params={"url": _replay_url}))
+                    _log("Replay", f"endgame revisit {_replay_url.rsplit('/', 1)[-1]} "
+                         f"({len(_replay_q)} left)")
+                except Exception as _repexc:
+                    _log("Replay", f"endgame revisit failed: {_repexc}")
             try:
                 state = ctx.runtime.browser.observe_state()
             except Exception as e:
