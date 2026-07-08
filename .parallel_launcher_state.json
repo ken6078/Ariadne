@@ -19,6 +19,8 @@
     "online-attention": false,
     "online-attention-broad": false,
     "online-attention-broad+role": false,
+    "online-attention-broad+config": false,
+    "online-attention-broad+auto": false,
     "full-llm": false
   },
   "frontier_priority_enabled": true,

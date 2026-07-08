@@ -335,8 +335,13 @@ class AgentContext:
     # already swept, and bookkeeping for the stall-triggered lever choice.
     _config_capable_forms: set = field(default_factory=set)
     _config_swept_forms: set = field(default_factory=set)
+    _config_sweep_count: Dict[str, int] = field(default_factory=dict)
     _agentic_lever_uses: int = 0
     _agentic_last_lever_step: int = -999
+    # Externalized config MODE state (parallel to _current_role): selector -> current
+    # committed symbolic value, and selector -> set of modes exercised.
+    _current_config_mode: Dict[str, str] = field(default_factory=dict)
+    _config_modes_seen: Dict[str, set] = field(default_factory=dict)
     _last_coverage_pct: float = 0.0      # last recorded coverage percentage
     _last_branch_coverage_pct: float = 0.0  # last recorded branch coverage percentage
     _deep_interaction_mode: bool = False  # True = prioritize forms+saves over navigation
@@ -23782,29 +23787,42 @@ def _maybe_agentic_lever(ctx: AgentContext, perception: Any, elapsed_seconds: fl
             os.environ.get("AGENTIC_LEVER_COOLDOWN", "15") or 15):
         return False
 
-    # --- CONFIG affordance: a committed mode-selector form we haven't swept yet ---
-    swept = getattr(ctx, "_config_swept_forms", set()) or set()
-    config_forms = [f for f in (getattr(ctx, "_config_capable_forms", set()) or set()) if f not in swept]
+    # --- CONFIG affordance: a committed mode-selector form with modes still to try ---
+    # A form is a candidate until sweeping it stops discovering new modes (like role
+    # cycling through the roster). _config_sweep_count caps blind re-sweeps; the sweep
+    # itself is retired once _config_modes_seen for its selectors stops growing.
+    if not isinstance(getattr(ctx, "_config_sweep_count", None), dict):
+        ctx._config_sweep_count = {}
+    _per_form_cap = max(1, int(os.environ.get("AGENTIC_CONFIG_SWEEPS_PER_FORM", "4") or 4))
+    config_forms = [
+        f for f in (getattr(ctx, "_config_capable_forms", set()) or set())
+        if f not in (getattr(ctx, "_config_swept_forms", set()) or set())
+        and int(ctx._config_sweep_count.get(f, 0)) < _per_form_cap
+    ]
     if config_forms:
         target = sorted(config_forms)[0]
-        ctx._config_swept_forms.add(target)
+        ctx._config_sweep_count[target] = int(ctx._config_sweep_count.get(target, 0)) + 1
         ctx._agentic_lever_uses = int(getattr(ctx, "_agentic_lever_uses", 0) or 0) + 1
         ctx._agentic_last_lever_step = step
         # Mark the form diversity-active so form_ops' select-sweep varies the mode selector,
-        # then navigate there; the next fill changes the mode and re-submits.
+        # then navigate there; the next fill changes the mode and re-submits. Note the modes
+        # already tried so the log shows the systematic cycling.
         ctx._diversity_active = _write_saturation_key(target)
         if not isinstance(getattr(ctx, "_diversity_exempt", None), set):
             ctx._diversity_exempt = set()
         ctx._diversity_exempt.add(_write_saturation_key(target))
         ctx._filled_states = {s for s in getattr(ctx, "_filled_states", set())
                               if not str(s).startswith(_normalize_url(target))}
+        _tried = {str(k).split('.')[-1].lstrip('#'): sorted(v)
+                  for k, v in (getattr(ctx, "_config_modes_seen", {}) or {}).items()}
         try:
             ctx.runtime.browser.execute(ActionCommand(
                 goal_id="agentic_config", action_name="navigate", params={"url": target}))
         except Exception as exc:
             _log("AgenticLever", f"config navigate failed: {exc}")
-        _log("AgenticLever", f"CONFIG lever: sweeping mode selector on "
-             f"{target.rsplit('/', 1)[-1]} (use {ctx._agentic_lever_uses}) — re-run flows under new stack")
+        _log("AgenticLever", f"CONFIG lever: sweep #{ctx._config_sweep_count[target]} on "
+             f"{target.rsplit('/', 1)[-1]} (modes tried so far: {_tried or 'none'}) — "
+             f"re-run flows under new stack")
         return True
 
     # --- ROLE affordance: a vault role other than the current one ---
@@ -26655,6 +26673,11 @@ def run() -> int:
                         "expected_end_epoch": round(_run_start_time + (_timeout_total * 60), 3),
                         "phase": _phase_label,
                         "stage": ctx._current_stage,
+                        "role": str(getattr(ctx, "_current_role", "") or "primary"),
+                        "config_mode": {str(k).split('.')[-1].lstrip('#'): str(v)
+                                        for k, v in (getattr(ctx, "_current_config_mode", {}) or {}).items()},
+                        "config_modes_seen": {str(k).split('.')[-1].lstrip('#'): sorted(v)
+                                              for k, v in (getattr(ctx, "_config_modes_seen", {}) or {}).items()},
                         "exploration_profile": getattr(ctx, "_adaptive_profile", "balanced"),
                         "exploration_profile_reason": getattr(ctx, "_adaptive_profile_reason", ""),
                         "family_local_mode": _get_family_local_mode(ctx, perception.url)[0],

@@ -1339,6 +1339,7 @@ def test_agentic_lever_selects_config_then_role(monkeypatch):
         return SimpleNamespace(
             _current_step=200, _coverage_stall_count=8,
             _config_capable_forms=set(config_forms), _config_swept_forms=set(),
+            _config_sweep_count={},
             _agentic_lever_uses=0, _agentic_last_lever_step=-999,
             _diversity_active="", _diversity_exempt=set(), _filled_states=set(),
             _role_cycle_switches=0, _current_role=role, _role_cycle_roles=roles,
@@ -1349,7 +1350,7 @@ def test_agentic_lever_selects_config_then_role(monkeypatch):
     # config affordance present → CONFIG lever fires, form marked swept + diversity-active
     ctx = _ctx([admin], ["account", "admin"])
     assert _m._maybe_agentic_lever(ctx, None, elapsed_seconds=300) is True
-    assert admin in ctx._config_swept_forms
+    assert ctx._config_sweep_count.get(admin) == 1
     assert ctx._agentic_lever_uses == 1
     # stall too low → nothing
     ctx2 = _ctx([admin], [])
@@ -1377,3 +1378,57 @@ def test_config_capable_form_recorded_on_symbolic_enum(monkeypatch):
                            _config_capable_forms=set())
     _detect_config_mode_switch(ctx2, transfer)
     assert transfer not in ctx2._config_capable_forms        # numeric id → data, not config
+
+
+def test_config_mode_externalized_like_role(monkeypatch):
+    """Config mode is externalized parallel to _current_role: committing a symbolic-enum
+    form records _current_config_mode (active mode) and _config_modes_seen (modes tried),
+    and a change logs a transition. Numeric (data) enums are excluded."""
+    from strategies.form_ops import _detect_config_mode_switch
+    monkeypatch.setenv("CONFIG_SWITCH_RESATURATION", "0")
+    admin = "http://x/parabank/admin.htm"
+    ctx = SimpleNamespace(_pending_enum_payload={admin: {"#loanProcessor": "jms"}},
+                          _committed_enum_payload={}, _committed_write_urls={},
+                          _config_capable_forms=set(),
+                          _current_config_mode={}, _config_modes_seen={})
+    _detect_config_mode_switch(ctx, admin)
+    assert ctx._current_config_mode == {"#loanProcessor": "jms"}
+    assert ctx._config_modes_seen["#loanProcessor"] == {"jms"}
+    # switch to ws → current updates, seen grows
+    ctx._pending_enum_payload = {admin: {"#loanProcessor": "ws"}}
+    _detect_config_mode_switch(ctx, admin)
+    assert ctx._current_config_mode["#loanProcessor"] == "ws"
+    assert ctx._config_modes_seen["#loanProcessor"] == {"jms", "ws"}
+    # numeric enum (account id) is NOT a mode
+    ctx2 = SimpleNamespace(_pending_enum_payload={"http://x/t": {"#fromAccountId": "13344"}},
+                           _committed_enum_payload={}, _committed_write_urls={},
+                           _config_capable_forms=set(), _current_config_mode={}, _config_modes_seen={})
+    _detect_config_mode_switch(ctx2, "http://x/t")
+    assert ctx2._current_config_mode == {}
+
+
+def test_agentic_config_lever_cycles_modes(monkeypatch):
+    """The agentic config lever re-sweeps a form up to AGENTIC_CONFIG_SWEEPS_PER_FORM
+    times (cycling modes systematically), not once."""
+    import main as _m
+    monkeypatch.setenv("AGENTIC_LEVERS", "1")
+    monkeypatch.setenv("AGENTIC_LEVER_MIN_STALL", "6")
+    monkeypatch.setenv("AGENTIC_LEVER_MIN_ELAPSED", "0")
+    monkeypatch.setenv("AGENTIC_LEVER_COOLDOWN", "0")
+    monkeypatch.setenv("AGENTIC_CONFIG_SWEEPS_PER_FORM", "3")
+    admin = "http://x/parabank/admin.htm"
+    ctx = SimpleNamespace(
+        _current_step=200, _coverage_stall_count=8,
+        _config_capable_forms={admin}, _config_swept_forms=set(), _config_sweep_count={},
+        _agentic_lever_uses=0, _agentic_last_lever_step=-999,
+        _diversity_active="", _diversity_exempt=set(), _filled_states=set(),
+        _config_modes_seen={}, _role_cycle_switches=0, _current_role="account",
+        _role_cycle_roles=[], vault=None, aut_name="parabank", aut_url="http://x/parabank",
+        runtime=SimpleNamespace(browser=SimpleNamespace(execute=lambda cmd: SimpleNamespace(success=True))))
+    fired = 0
+    for _ in range(5):
+        ctx._current_step += 1
+        if _m._maybe_agentic_lever(ctx, None, elapsed_seconds=300):
+            fired += 1
+    assert fired == 3                                  # capped at 3 sweeps of the same form
+    assert ctx._config_sweep_count[admin] == 3

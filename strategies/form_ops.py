@@ -2314,6 +2314,28 @@ def _detect_config_mode_switch(ctx: AgentContext, key: str) -> None:
             ctx._config_capable_forms = set()
             forms = ctx._config_capable_forms
         forms.add(key)
+    # Externalized config MODE state (parallel to _current_role, ALWAYS tracked): the
+    # currently-committed symbolic-enum values + per-selector the set of modes exercised.
+    # Lets the agent (and launcher) SEE the active mode and which remain untried, so the
+    # agentic lever cycles modes systematically. Independent of the resaturation reaction.
+    cur_mode = getattr(ctx, "_current_config_mode", None)
+    if not isinstance(cur_mode, dict):
+        ctx._current_config_mode = {}
+        cur_mode = ctx._current_config_mode
+    seen = getattr(ctx, "_config_modes_seen", None)
+    if not isinstance(seen, dict):
+        ctx._config_modes_seen = {}
+        seen = ctx._config_modes_seen
+    for sel, val in pend.items():
+        v = str(val or "").strip()
+        if not v or v.isdigit():          # only symbolic values are "modes"
+            continue
+        prev_v = cur_mode.get(sel)
+        cur_mode[sel] = v
+        seen.setdefault(sel, set()).add(v)
+        if prev_v is not None and prev_v != v:
+            _log("ConfigMode", f"{sel.split('.')[-1].lstrip('#')}: {prev_v} -> {v} "
+                 f"(modes tried: {sorted(seen[sel])})")
     if os.environ.get("CONFIG_SWITCH_RESATURATION", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return
     if not isinstance(getattr(ctx, "_committed_enum_payload", None), dict):
