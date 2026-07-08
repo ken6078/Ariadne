@@ -1323,3 +1323,57 @@ def test_online_attention_config_variant():
     assert config["FORM_FOCUS"] == role["FORM_FOCUS"] == "0"
     for k in ("REGISTER_WINDOW", "WRITE_SATURATION_GATE", "LLM_PLANNING"):
         assert broad.get(k) == role.get(k) == config.get(k)
+
+
+def test_agentic_lever_selects_config_then_role(monkeypatch):
+    """Agentic lever: on a sustained stall the agent picks a lever from affordances it
+    has seen — CONFIG (a committed mode-selector form) first, else ROLE (a vault role !=
+    current). No per-AUT flag pre-decides; parabank affords config, agilefant role."""
+    import main as _m
+    monkeypatch.setenv("AGENTIC_LEVERS", "1")
+    monkeypatch.setenv("AGENTIC_LEVER_MIN_STALL", "6")
+    monkeypatch.setenv("AGENTIC_LEVER_MIN_ELAPSED", "0")
+    monkeypatch.setenv("AGENTIC_LEVER_COOLDOWN", "5")
+    admin = "http://x/parabank/admin.htm"
+    def _ctx(config_forms, roles, role="account"):
+        return SimpleNamespace(
+            _current_step=200, _coverage_stall_count=8,
+            _config_capable_forms=set(config_forms), _config_swept_forms=set(),
+            _agentic_lever_uses=0, _agentic_last_lever_step=-999,
+            _diversity_active="", _diversity_exempt=set(), _filled_states=set(),
+            _role_cycle_switches=0, _current_role=role, _role_cycle_roles=roles,
+            vault=SimpleNamespace(list_roles=lambda a: roles),
+            aut_name="parabank", aut_url="http://x/parabank",
+            runtime=SimpleNamespace(browser=SimpleNamespace(
+                execute=lambda cmd: SimpleNamespace(success=True))))
+    # config affordance present → CONFIG lever fires, form marked swept + diversity-active
+    ctx = _ctx([admin], ["account", "admin"])
+    assert _m._maybe_agentic_lever(ctx, None, elapsed_seconds=300) is True
+    assert admin in ctx._config_swept_forms
+    assert ctx._agentic_lever_uses == 1
+    # stall too low → nothing
+    ctx2 = _ctx([admin], [])
+    ctx2._coverage_stall_count = 2
+    assert _m._maybe_agentic_lever(ctx2, None, elapsed_seconds=300) is False
+    # kill switch
+    monkeypatch.setenv("AGENTIC_LEVERS", "0")
+    assert _m._maybe_agentic_lever(_ctx([admin], ["admin"]), None, elapsed_seconds=300) is False
+
+
+def test_config_capable_form_recorded_on_symbolic_enum(monkeypatch):
+    """A committed form with a SYMBOLIC enum value (jms/ws) is recorded config-capable;
+    a numeric-only enum (account id) is not — the mode/data discriminator, no markers."""
+    from strategies.form_ops import _detect_config_mode_switch
+    monkeypatch.setenv("CONFIG_SWITCH_RESATURATION", "0")   # recording is independent of the reaction
+    admin = "http://x/parabank/admin.htm"
+    ctx = SimpleNamespace(_pending_enum_payload={admin: {"#loanProcessor": "jms"}},
+                          _committed_enum_payload={}, _committed_write_urls={},
+                          _config_capable_forms=set())
+    _detect_config_mode_switch(ctx, admin)
+    assert admin in ctx._config_capable_forms                # symbolic → recorded
+    transfer = "http://x/parabank/transfer.htm"
+    ctx2 = SimpleNamespace(_pending_enum_payload={transfer: {"#fromAccountId": "13344"}},
+                           _committed_enum_payload={}, _committed_write_urls={},
+                           _config_capable_forms=set())
+    _detect_config_mode_switch(ctx2, transfer)
+    assert transfer not in ctx2._config_capable_forms        # numeric id → data, not config

@@ -941,6 +941,12 @@ PRESETS["online-attention-broad+role"] = dict(
 PRESETS["online-attention-broad+config"] = dict(
     PRESETS["online-attention-broad"],
 )
+# online-attention-broad+auto: the AGENTIC merge — at a stall the agent picks config
+# sweep vs role switch from the affordances it has actually seen (no per-AUT pre-decide).
+# parabank naturally hits config, agilefant role. The self-selecting version of +role/+config.
+PRESETS["online-attention-broad+auto"] = dict(
+    PRESETS["online-attention-broad"],
+)
 # full-llm: the missing 2x2 cell — targeted task window (aligned-planning) AND
 # online attention audit BOTH on. Isolates whether the two LLM decision hooks
 # compose (additive) or are redundant/interfering, on top of the shared
@@ -979,6 +985,7 @@ KEY_ABLATION_PRESETS = (
     "online-attention-broad",
     "online-attention-broad+role",
     "online-attention-broad+config",
+    "online-attention-broad+auto",
     "full-llm",
 )
 
@@ -2497,7 +2504,7 @@ class AblationLauncher(tk.Tk):
         elif name == "full+audit":
             self.timeout_var.set(170)
             self._steps_spinbox.config(state="normal")
-        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "full-llm"):
+        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "full-llm"):
             # LLM-hook profiles run the TEMAC-aligned 60-minute budget.
             self.timeout_var.set(60)
             self._steps_spinbox.config(state="normal")

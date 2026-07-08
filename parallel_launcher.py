@@ -705,7 +705,7 @@ def _apply_cli_profile_modules(
     # off (and +role adds role cycling); those splits are applied later in
     # build_run_spec_for_aut. For every base-config decision here they must behave EXACTLY
     # like online-attention, so the A/B differs only in form focus / role cycling.
-    if profile in ("online-attention-broad", "online-attention-broad+role", "online-attention-broad+config"):
+    if profile in ("online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto"):
         profile = "online-attention"
     values = {
         "slow_mo": slow_mo,
@@ -761,7 +761,7 @@ def _apply_cli_profile_modules(
         values["frontier_priority_early_steps"] = 240
         values["frontier_priority_stall_steps"] = 4
         values["frontier_priority_cooldown_steps"] = 1
-        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}
+        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"}
         if values["enable_role_cycle_exploration"]:
             values["role_cycle_mode"] = "stall"
             values["role_cycle_roles"] = "account,admin"
@@ -2440,6 +2440,7 @@ class ParallelLauncherGUI(tk.Tk):
         bar.pack(fill="x")
         ttk.Button(bar, text="Preview", style="Outline.TButton", command=self._update_command_preview).pack(side="left", padx=(0, 8))
         ttk.Button(bar, text="Refresh Cards", style="Outline.TButton", command=self._refresh_once).pack(side="left", padx=(0, 8))
+        ttk.Button(bar, text="Detect Running", style="Outline.TButton", command=self._detect_running_now).pack(side="left", padx=(0, 8))
         ttk.Button(bar, text="Stop All AUTs", style="Outline.TButton", command=self._stop_all_now).pack(side="left", padx=(0, 8))
         ttk.Button(bar, text="Early Finish", style="Outline.TButton", command=self._early_finish_active_run).pack(side="left", padx=(0, 8))
         ttk.Button(bar, text="Launch Batch", style="Accent.TButton", command=self._launch_from_gui).pack(side="right")
@@ -2837,7 +2838,7 @@ class ParallelLauncherGUI(tk.Tk):
         by separate module checkboxes/spinboxes.  Keep those aligned so the
         quick preset buttons actually change the launched run.
         """
-        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
+        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"}:
             return
 
         # Comparison runs should not be slowed down by display delay unless the
@@ -2856,14 +2857,14 @@ class ParallelLauncherGUI(tk.Tk):
             self.workflow_opp_cooldown_var.set(40)
             return
 
-        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
+        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"}:
             self.frontier_priority_enabled_var.set(True)
             self.frontier_priority_early_min_var.set(30)
             self.frontier_priority_early_steps_var.set(240)
             self.frontier_priority_stall_steps_var.set(4)
             self.frontier_priority_cooldown_steps_var.set(1)
-            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"})
-            if name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "state-transition", "resource-chain"}:
+            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"})
+            if name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"}:
                 self.role_cycle_mode_var.set("stall")
                 self.role_cycle_roles_var.set("account,admin")
                 self.role_cycle_min_step_var.set(80)
@@ -3123,18 +3124,84 @@ class ParallelLauncherGUI(tk.Tk):
         except Exception:
             pass
 
+    def _scan_live_agent_runs(self) -> list[dict[str, Any]]:
+        """Scan the process table for live agent runs (python main.py under this
+        repo) and describe each from its environment (AUT_NAME / RUN_TAG /
+        profile). Catches runs the launcher did not itself start."""
+        out: list[dict[str, Any]] = []
+        if psutil is None:
+            return out
+        seen: set[int] = set()
+        repo = SCRIPT_DIR.resolve()
+        for p in psutil.process_iter(["pid", "cmdline"]):
+            try:
+                cmd = p.info.get("cmdline") or []
+                if not any("main.py" in str(c) for c in cmd):
+                    continue
+                if p.pid in seen:
+                    continue
+                env = p.environ()
+                aut = env.get("AUT_NAME")
+                if not aut:
+                    continue
+                try:
+                    cwd = Path(p.cwd()).resolve()
+                    under_repo = (cwd == repo) or (repo in cwd.parents)
+                except Exception:
+                    under_repo = False
+                if not under_repo and str(repo) not in str(env.get("OUTPUT_DIR") or ""):
+                    continue
+                seen.add(p.pid)
+                profile = env.get("ABLATION_PROFILE") or env.get("STRATEGY_NAME") or ""
+                out.append(
+                    {
+                        "run_key": aut,
+                        "aut": aut,
+                        "display_name": f"{aut} | {profile}" if profile else aut,
+                        "profile": profile,
+                        "pid": p.pid,
+                        "run_tag": env.get("RUN_TAG") or aut,
+                        "started_at": p.create_time(),
+                    }
+                )
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            except Exception:
+                continue
+        return out
+
+    def _detect_running_now(self) -> None:
+        """Manual trigger: re-scan for live AUT runs and attach to them."""
+        if self._run_state:
+            messagebox.showinfo("Detect Running", "Already monitoring a run. Stop or finish it first.")
+            return
+        self._reattach_active_runs()
+        if not self._run_state:
+            messagebox.showinfo("Detect Running", "No live AUT runs detected.")
+
     def _reattach_active_runs(self) -> None:
-        """On startup, detect runs left alive by a previous session and, if the
-        user agrees, rebuild the monitor to track them (memory guard, coverage,
-        role status all resume). Does not resume a sequential queue — only the
-        currently-alive runs are monitored."""
-        if self._run_state or not ACTIVE_RUNS_PATH.exists():
+        """On startup (or on demand), detect runs left alive by a previous
+        session OR started elsewhere, and — if the user agrees — rebuild the
+        monitor to track them (memory guard, coverage, role status all resume).
+        Does not resume a sequential queue; only currently-alive runs."""
+        if self._run_state:
             return
-        try:
-            data = json.loads(ACTIVE_RUNS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            return
-        alive = [r for r in data.get("runs", []) if _pid_alive_for_run(int(r.get("pid") or 0), str(r.get("run_tag") or ""))]
+        data: dict[str, Any] = {}
+        candidates: dict[int, dict[str, Any]] = {}
+        # (a) runs this launcher persisted (started here in a previous session)
+        if ACTIVE_RUNS_PATH.exists():
+            try:
+                data = json.loads(ACTIVE_RUNS_PATH.read_text(encoding="utf-8"))
+                for r in data.get("runs", []):
+                    pid = int(r.get("pid") or 0)
+                    if pid and _pid_alive_for_run(pid, str(r.get("run_tag") or "")):
+                        candidates[pid] = r
+            except Exception:
+                data = {}
+        # (b) live agent processes started anywhere (scan the process table)
+        for r in self._scan_live_agent_runs():
+            candidates.setdefault(int(r["pid"]), r)
+        alive = list(candidates.values())
         if not alive:
             self._clear_active_runs()
             return

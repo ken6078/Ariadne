@@ -2301,10 +2301,20 @@ def _detect_config_mode_switch(ctx: AgentContext, key: str) -> None:
     fresh-context refresh so re-rendering + replay run against the new mode. Evidence
     discipline is preserved — this only fires on a real committed enum-value delta.
     Kill switch CONFIG_SWITCH_RESATURATION=0 (default OFF; online-attention forces on)."""
-    if os.environ.get("CONFIG_SWITCH_RESATURATION", "0").strip().lower() not in ("1", "true", "yes", "on"):
-        return
     pend = (getattr(ctx, "_pending_enum_payload", {}) or {}).get(key) or {}
     if not pend:
+        return
+    # Config-affordance recording (always on, for the agentic lever selector): a committed
+    # form whose enum (select) options are SYMBOLIC constants (non-numeric, e.g. jms/ws,
+    # SOAP/REST) is a mode selector — the agent can vary it to reach a parallel stack.
+    # Numeric values (account ids) are data references, not modes. No per-AUT markers.
+    if any(not str(v or "").strip().isdigit() and str(v or "").strip() for v in pend.values()):
+        forms = getattr(ctx, "_config_capable_forms", None)
+        if not isinstance(forms, set):
+            ctx._config_capable_forms = set()
+            forms = ctx._config_capable_forms
+        forms.add(key)
+    if os.environ.get("CONFIG_SWITCH_RESATURATION", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return
     if not isinstance(getattr(ctx, "_committed_enum_payload", None), dict):
         ctx._committed_enum_payload = {}

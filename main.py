@@ -331,6 +331,12 @@ class AgentContext:
     _role_cycle_last: Dict[str, Any] = field(default_factory=dict)
     # --- P5: Strategy Switching (coverage stall detection) ---
     _coverage_stall_count: int = 0       # consecutive steps with zero coverage gain
+    # Agentic lever selector: forms with a symbolic-enum (mode) selector, config forms
+    # already swept, and bookkeeping for the stall-triggered lever choice.
+    _config_capable_forms: set = field(default_factory=set)
+    _config_swept_forms: set = field(default_factory=set)
+    _agentic_lever_uses: int = 0
+    _agentic_last_lever_step: int = -999
     _last_coverage_pct: float = 0.0      # last recorded coverage percentage
     _last_branch_coverage_pct: float = 0.0  # last recorded branch coverage percentage
     _deep_interaction_mode: bool = False  # True = prioritize forms+saves over navigation
@@ -23746,6 +23752,79 @@ def _role_cycle_aut_allowed(ctx: AgentContext) -> bool:
     return os.environ.get("ROLE_CYCLE_GENERAL", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _maybe_agentic_lever(ctx: AgentContext, perception: Any, elapsed_seconds: float = 0.0) -> bool:
+    """Agentic coverage-lever selector (AGENTIC_LEVERS=1). On a sustained plateau the
+    agent inspects the AFFORDANCES it has actually seen and picks a lever itself — no
+    per-AUT flag pre-deciding role-vs-config:
+
+      * CONFIG lever — a committed form carries a symbolic-enum (mode) selector
+        (parabank admin.htm loanProcessor/accessMode). Re-visit it and sweep the selector
+        to a new mode → _detect_config_mode_switch re-runs known flows down a parallel
+        implementation stack (different backend code).
+      * ROLE lever — the vault exposes a role other than the current one
+        (agilefant admin vs user). Switch to it → a second role's rendered code + a
+        strong refresh (fresh session + full re-explore).
+
+    Config is tried first (same session, cheaper); role next. Whichever the AUT actually
+    affords is what fires — parabank naturally hits config, agilefant role. Bounded by a
+    per-run cap and a cooldown so it probes, not thrashes."""
+    if os.environ.get("AGENTIC_LEVERS", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    step = int(getattr(ctx, "_current_step", 0) or 0)
+    min_stall = max(1, int(os.environ.get("AGENTIC_LEVER_MIN_STALL", "6") or 6))
+    if int(getattr(ctx, "_coverage_stall_count", 0) or 0) < min_stall:
+        return False
+    if float(elapsed_seconds or 0.0) < float(os.environ.get("AGENTIC_LEVER_MIN_ELAPSED", "180") or 180):
+        return False
+    if int(getattr(ctx, "_agentic_lever_uses", 0) or 0) >= int(os.environ.get("AGENTIC_LEVER_MAX", "6") or 6):
+        return False
+    if step - int(getattr(ctx, "_agentic_last_lever_step", -999) or -999) < int(
+            os.environ.get("AGENTIC_LEVER_COOLDOWN", "15") or 15):
+        return False
+
+    # --- CONFIG affordance: a committed mode-selector form we haven't swept yet ---
+    swept = getattr(ctx, "_config_swept_forms", set()) or set()
+    config_forms = [f for f in (getattr(ctx, "_config_capable_forms", set()) or set()) if f not in swept]
+    if config_forms:
+        target = sorted(config_forms)[0]
+        ctx._config_swept_forms.add(target)
+        ctx._agentic_lever_uses = int(getattr(ctx, "_agentic_lever_uses", 0) or 0) + 1
+        ctx._agentic_last_lever_step = step
+        # Mark the form diversity-active so form_ops' select-sweep varies the mode selector,
+        # then navigate there; the next fill changes the mode and re-submits.
+        ctx._diversity_active = _write_saturation_key(target)
+        if not isinstance(getattr(ctx, "_diversity_exempt", None), set):
+            ctx._diversity_exempt = set()
+        ctx._diversity_exempt.add(_write_saturation_key(target))
+        ctx._filled_states = {s for s in getattr(ctx, "_filled_states", set())
+                              if not str(s).startswith(_normalize_url(target))}
+        try:
+            ctx.runtime.browser.execute(ActionCommand(
+                goal_id="agentic_config", action_name="navigate", params={"url": target}))
+        except Exception as exc:
+            _log("AgenticLever", f"config navigate failed: {exc}")
+        _log("AgenticLever", f"CONFIG lever: sweeping mode selector on "
+             f"{target.rsplit('/', 1)[-1]} (use {ctx._agentic_lever_uses}) — re-run flows under new stack")
+        return True
+
+    # --- ROLE affordance: a vault role other than the current one ---
+    try:
+        cur = str(getattr(ctx, "_current_role", "") or "").strip().lower()
+        roles = [r for r in _role_cycle_available_roles(ctx) if str(r).strip().lower() != cur]
+    except Exception:
+        roles = []
+    if roles:
+        target_role = roles[0]
+        if _system_switch_role_for_exploration(ctx, target_role, reason="agentic_lever"):
+            ctx._agentic_lever_uses = int(getattr(ctx, "_agentic_lever_uses", 0) or 0) + 1
+            ctx._agentic_last_lever_step = step
+            ctx._role_cycle_switches = int(getattr(ctx, "_role_cycle_switches", 0) or 0) + 1
+            _log("AgenticLever", f"ROLE lever: switched to '{target_role}' "
+                 f"(use {ctx._agentic_lever_uses}) — second role's code + fresh re-explore")
+            return True
+    return False
+
+
 def _maybe_run_role_cycle_exploration(ctx: AgentContext, perception: Any, elapsed_seconds: float = 0.0) -> bool:
     if not getattr(ctx, "enable_role_cycle_exploration", False):
         return False
@@ -26802,6 +26881,9 @@ def run() -> int:
                 remaining_seconds=int(_remaining_total),
                 reason=f"coverage_stall:{getattr(ctx, '_coverage_stall_count', 0)}",
             ):
+                continue
+
+            if _maybe_agentic_lever(ctx, perception, elapsed_seconds=_elapsed):
                 continue
 
             if _maybe_run_role_cycle_exploration(ctx, perception, elapsed_seconds=_elapsed):

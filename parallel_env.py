@@ -669,14 +669,16 @@ def build_run_spec_for_aut(
     # no LLM flag is on, so the backend never initialises (planning/Phase 2 no-op).
     env = dict(env)
     if profile in ("online-attention", "online-attention-broad",
-                   "online-attention-broad+role", "online-attention-broad+config", "full-llm"):
+                   "online-attention-broad+role", "online-attention-broad+config",
+                   "online-attention-broad+auto", "full-llm"):
         env.setdefault("LLM_PLANNING", "1")
         env.setdefault("ENABLE_ONLINE_ATTENTION_AUDIT", "1")
         env.setdefault("ENABLE_LLM_VALUE_ESCALATION", "1")
         _broad = profile in ("online-attention-broad", "online-attention-broad+role",
-                             "online-attention-broad+config")
+                             "online-attention-broad+config", "online-attention-broad+auto")
         _role = profile == "online-attention-broad+role"
         _config = profile == "online-attention-broad+config"
+        _auto = profile == "online-attention-broad+auto"
         # Form-focus split (for A/B experiments): 'online-attention' keeps the form-
         # dwelling submit guards; the '-broad' variants (or FORM_FOCUS=0) drop them so
         # the agent explores broadly instead of grinding forms. Form-focus = the stuck-form
@@ -702,6 +704,14 @@ def build_run_spec_for_aut(
         # A/B '-broad' vs '-broad+config' to isolate that lever.
         if _config:
             env.setdefault("CONFIG_SWITCH_RESATURATION", "1")
+        # '+auto': the AGENTIC merge — the agent detects at a stall whether to sweep a
+        # config mode-selector or switch role, from the affordances it has actually seen
+        # (no per-AUT flag pre-deciding). Both underlying reactions are enabled so the
+        # chosen lever can fire; parabank naturally hits config, agilefant role.
+        if _auto:
+            env.setdefault("AGENTIC_LEVERS", "1")
+            env.setdefault("CONFIG_SWITCH_RESATURATION", "1")
+            env.setdefault("ROLE_CYCLE_GENERAL", "1")
         # State-change replay: after a resource create/edit (form OR widget) changes
         # world state, re-visit previously-seen pages whose rendered state evolved —
         # the deliberate, evidence-gated (coverage + ui_hash change-detection) form of
