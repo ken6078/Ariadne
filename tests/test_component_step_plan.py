@@ -1216,3 +1216,31 @@ def test_online_attention_broad_drops_form_focus_only():
                                env={**common, "FORM_FOCUS": "0"}, profile="online-attention").get("env", {})
     assert c["FORM_FOCUS"] == "0" and c["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "0"
     assert c["REGISTER_WINDOW"] == "1"
+
+
+def test_register_window_suppresses_early_login(monkeypatch):
+    """Register-window priority: vault login is deferred while the window is active so
+    registration runs first (the whole point). The unconditional-login call site is
+    exempt (it only fires once the window is closed)."""
+    import time as _t
+    import main as _m
+    monkeypatch.setenv("REGISTER_WINDOW", "1")
+    monkeypatch.setenv("REGISTER_WINDOW_MIN", "3")
+    def _ctx(elapsed_min):
+        return SimpleNamespace(
+            _has_authenticated=False, _register_window_refills=0,
+            _run_start_time=_t.time() - elapsed_min * 60,
+            enable_vault_credentials=True, _vault_login_attempted=False, vault=None)
+    # inside the window: normal vault fallback is deferred
+    ctx = _ctx(1)
+    assert _m._try_vault_login_fallback(ctx, SimpleNamespace(url="http://x/login"),
+                                        reason="no_registration_found") is False
+    assert ctx._vault_login_attempted is False   # not consumed — just deferred
+    # the unconditional-login call site is exempt (reaches the real logic; no vault → False)
+    ctx2 = _ctx(1)
+    _m._try_vault_login_fallback(ctx2, SimpleNamespace(url="http://x/login"),
+                                 reason="unconditional_login_on_login_page")
+    # past the window: normal fallback proceeds (no vault configured → returns False but runs)
+    ctx3 = _ctx(5)
+    _m._try_vault_login_fallback(ctx3, SimpleNamespace(url="http://x/login"),
+                                 reason="no_registration_found")

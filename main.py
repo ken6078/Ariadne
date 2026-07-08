@@ -23965,6 +23965,12 @@ def _try_vault_login_fallback(ctx: AgentContext, p, reason: str = "") -> bool:
 
     Returns True if vault login succeeded.
     """
+    # Register-window priority: don't log in during the startgame window — registration
+    # must run first (the whole point of the window). The one exception is the
+    # unconditional-login call site, which is already gated on NOT being in the window.
+    if reason != "unconditional_login_on_login_page" and _in_register_window(ctx):
+        _log("VaultFallback", f"register window active — deferring login to register first (reason={reason})")
+        return False
     if not ctx.enable_vault_credentials:
         _log("VaultFallback", f"Vault credentials disabled — skipping fallback (reason={reason})")
         return False
@@ -26781,6 +26787,7 @@ def run() -> int:
             if (not ctx._vault_login_used
                     and not ctx._vault_login_attempted
                     and ctx.enable_vault_credentials
+                    and not _in_register_window(ctx)
                     and _check_webgraph_loop(ctx)):
                 _log("WebgraphLoop", "Agent stuck in URL loop — attempting P50 generic login first")
                 # P50: Try generic login breakthrough before vault fallback
@@ -27120,7 +27127,7 @@ def run() -> int:
                     try:
                         _p50_page_type = perception.page_type.value if hasattr(perception.page_type, 'value') else str(perception.page_type)
                         ctx._p50_login_pressure.record_step(perception.url, _p50_page_type, step)
-                        if ctx._p50_login_pressure.should_force_login():
+                        if ctx._p50_login_pressure.should_force_login() and not _in_register_window(ctx):
                             _log("P50-Pressure", f"Login pressure triggered at step {step}")
                             from strategies.blackbox_login import login_breakthrough
                             _p50_result = login_breakthrough(ctx, perception, step)
