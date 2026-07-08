@@ -906,6 +906,15 @@ PRESETS["online-attention"] = dict(
     ENABLE_ACTION_TYPED_GROUNDING=False,
     TARGETED_REJECT_WEAK_GROUNDING=False,
 )
+# online-attention-broad: online-attention with form focus OFF (the stuck-form /
+# large-form-first submit guards that make the agent linger on and retry forms). The
+# registration window + coverage-aware saturation stay on (set in parallel_env for both).
+# A clean A/B on form focus.
+PRESETS["online-attention-broad"] = dict(
+    PRESETS["online-attention"],
+    ENABLE_STUCK_FORM_SUBMIT_GUARD=False,
+    ENABLE_LARGE_FORM_SUBMIT_FIRST=False,
+)
 # full-llm: the missing 2x2 cell — targeted task window (aligned-planning) AND
 # online attention audit BOTH on. Isolates whether the two LLM decision hooks
 # compose (additive) or are redundant/interfering, on top of the shared
@@ -941,6 +950,7 @@ KEY_ABLATION_PRESETS = (
     "role-value",
     "aligned-planning",
     "online-attention",
+    "online-attention-broad",
     "full-llm",
 )
 
@@ -2459,7 +2469,7 @@ class AblationLauncher(tk.Tk):
         elif name == "full+audit":
             self.timeout_var.set(170)
             self._steps_spinbox.config(state="normal")
-        elif name in ("aligned-planning", "online-attention", "full-llm"):
+        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "full-llm"):
             # LLM-hook profiles run the TEMAC-aligned 60-minute budget.
             self.timeout_var.set(60)
             self._steps_spinbox.config(state="normal")

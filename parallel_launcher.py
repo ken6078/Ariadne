@@ -644,7 +644,7 @@ def _apply_cli_profile_modules(
         values["frontier_priority_early_steps"] = 240
         values["frontier_priority_stall_steps"] = 4
         values["frontier_priority_cooldown_steps"] = 1
-        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "state-transition", "resource-chain"}
+        values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "state-transition", "resource-chain"}
         if values["enable_role_cycle_exploration"]:
             values["role_cycle_mode"] = "stall"
             values["role_cycle_roles"] = "account,admin"
@@ -2675,7 +2675,7 @@ class ParallelLauncherGUI(tk.Tk):
         by separate module checkboxes/spinboxes.  Keep those aligned so the
         quick preset buttons actually change the launched run.
         """
-        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "state-transition", "resource-chain"}:
+        if name not in {"dom-baseline", "guided-lite", "guided-heavy", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "state-transition", "resource-chain"}:
             return
 
         # Comparison runs should not be slowed down by display delay unless the
@@ -2694,14 +2694,14 @@ class ParallelLauncherGUI(tk.Tk):
             self.workflow_opp_cooldown_var.set(40)
             return
 
-        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "state-transition", "resource-chain"}:
+        if name in {"guided-lite", "logic-template", "reflective-workflow", "role-value", "aligned-planning", "online-attention", "online-attention-broad", "state-transition", "resource-chain"}:
             self.frontier_priority_enabled_var.set(True)
             self.frontier_priority_early_min_var.set(30)
             self.frontier_priority_early_steps_var.set(240)
             self.frontier_priority_stall_steps_var.set(4)
             self.frontier_priority_cooldown_steps_var.set(1)
-            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "state-transition", "resource-chain"})
-            if name in {"role-value", "aligned-planning", "online-attention", "state-transition", "resource-chain"}:
+            self.role_cycle_enabled_var.set(name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "state-transition", "resource-chain"})
+            if name in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "state-transition", "resource-chain"}:
                 self.role_cycle_mode_var.set("stall")
                 self.role_cycle_roles_var.set("account,admin")
                 self.role_cycle_min_step_var.set(80)
