@@ -1200,16 +1200,19 @@ def test_online_attention_broad_drops_form_focus_only():
         return build_run_spec_for_aut(aut_name="parabank", env=dict(common), profile=prof).get("env", {})
     a = _env("online-attention")
     b = _env("online-attention-broad")
-    # form-focus flags differ
-    assert a["REGISTER_WINDOW"] == "1" and b["REGISTER_WINDOW"] == "0"
+    # form-focus submit guards differ
     assert a["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "1" and b["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "0"
     assert a["ENABLE_LARGE_FORM_SUBMIT_FIRST"] == "1" and b["ENABLE_LARGE_FORM_SUBMIT_FIRST"] == "0"
     assert a["FORM_FOCUS"] == "1" and b["FORM_FOCUS"] == "0"
+    # registration window ON in BOTH
+    assert a["REGISTER_WINDOW"] == "1" and b["REGISTER_WINDOW"] == "1"
     # everything else identical
-    for k in ("LLM_PLANNING", "WRITE_SATURATION_GATE", "STATE_CHANGE_REPLAY_ENDGAME",
-              "CONTEXT_REFRESH_ENDGAME_ONLY", "ENABLE_STATE_TRANSITION_AWARENESS"):
+    for k in ("REGISTER_WINDOW", "LLM_PLANNING", "WRITE_SATURATION_GATE",
+              "STATE_CHANGE_REPLAY_ENDGAME", "CONTEXT_REFRESH_ENDGAME_ONLY",
+              "ENABLE_STATE_TRANSITION_AWARENESS"):
         assert a.get(k) == b.get(k), f"{k} should match: {a.get(k)} vs {b.get(k)}"
-    # FORM_FOCUS=0 on the base profile also drops focus (env-toggle equivalence)
+    # FORM_FOCUS=0 on the base profile drops the guards but KEEPS the registration window
     c = build_run_spec_for_aut(aut_name="parabank",
                                env={**common, "FORM_FOCUS": "0"}, profile="online-attention").get("env", {})
-    assert c["REGISTER_WINDOW"] == "0" and c["FORM_FOCUS"] == "0"
+    assert c["FORM_FOCUS"] == "0" and c["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "0"
+    assert c["REGISTER_WINDOW"] == "1"

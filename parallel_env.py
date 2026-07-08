@@ -662,11 +662,11 @@ def build_run_spec_for_aut(
         env.setdefault("ENABLE_ONLINE_ATTENTION_AUDIT", "1")
         env.setdefault("ENABLE_LLM_VALUE_ESCALATION", "1")
         # Form-focus split (for A/B experiments): 'online-attention' keeps the form-
-        # dwelling mechanisms; 'online-attention-broad' (or FORM_FOCUS=0) drops them so
-        # the agent explores broadly instead of grinding forms. Form-focus = the pre-login
-        # registration window + the stuck-form / large-form-first submit guards that make
-        # the agent linger on and retry forms. Coverage-aware saturation stays in BOTH
-        # (it CAPS form flooding — anti-focus, always wanted).
+        # dwelling submit guards; 'online-attention-broad' (or FORM_FOCUS=0) drops them so
+        # the agent explores broadly instead of grinding forms. Form-focus = the stuck-form
+        # / large-form-first submit guards (linger-and-retry). The registration window and
+        # coverage-aware saturation stay in BOTH (registration covers createCustomer;
+        # saturation CAPS form flooding — anti-focus, always wanted).
         _form_focus = (
             profile != "online-attention-broad"
             and str(env.get("FORM_FOCUS", "1")).strip().lower() not in ("0", "false", "no", "off")
@@ -694,13 +694,14 @@ def build_run_spec_for_aut(
         _force("ENABLE_STATE_TRANSITION_AWARENESS", on="0")
         _force("STATE_CHANGE_REPLAY", on="0")
         env.setdefault("STATE_CHANGE_REPLAY_ENDGAME", "1")
-        # Pre-login registration window (form focus): the first REGISTER_WINDOW_MIN
-        # minutes stay on the registration flow (createCustomer + validation branches a
-        # direct login skips). The startgame mirror of the endgame replay/harvest.
-        env.setdefault("REGISTER_WINDOW", "1" if _form_focus else "0")
+        # Pre-login registration window: ON in BOTH variants (createCustomer + validation
+        # branches a direct login skips are worth covering regardless of form focus).
+        # The startgame mirror of the endgame replay/harvest.
+        env.setdefault("REGISTER_WINDOW", "1")
         env.setdefault("REGISTER_WINDOW_MIN", "3")
-        # Stuck-form / large-form-first submit guards make the agent linger on and retry
-        # forms — the 'form focus' the broad variant drops (overrides make_common_env).
+        # Form focus = the stuck-form / large-form-first submit guards, which make the
+        # agent linger on and RETRY forms. The broad variant drops just these (overrides
+        # make_common_env); the registration window above stays in both.
         if not _form_focus:
             env["ENABLE_STUCK_FORM_SUBMIT_GUARD"] = "0"
             env["ENABLE_LARGE_FORM_SUBMIT_FIRST"] = "0"
