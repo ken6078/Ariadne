@@ -657,21 +657,30 @@ def build_run_spec_for_aut(
     # run_ablation.sh sets must be applied here too. Without this, the key loads but
     # no LLM flag is on, so the backend never initialises (planning/Phase 2 no-op).
     env = dict(env)
-    if profile in ("online-attention", "online-attention-broad", "full-llm"):
+    if profile in ("online-attention", "online-attention-broad",
+                   "online-attention-broad+role", "full-llm"):
         env.setdefault("LLM_PLANNING", "1")
         env.setdefault("ENABLE_ONLINE_ATTENTION_AUDIT", "1")
         env.setdefault("ENABLE_LLM_VALUE_ESCALATION", "1")
+        _broad = profile in ("online-attention-broad", "online-attention-broad+role")
+        _role = profile == "online-attention-broad+role"
         # Form-focus split (for A/B experiments): 'online-attention' keeps the form-
-        # dwelling submit guards; 'online-attention-broad' (or FORM_FOCUS=0) drops them so
+        # dwelling submit guards; the '-broad' variants (or FORM_FOCUS=0) drop them so
         # the agent explores broadly instead of grinding forms. Form-focus = the stuck-form
         # / large-form-first submit guards (linger-and-retry). The registration window and
-        # coverage-aware saturation stay in BOTH (registration covers createCustomer;
+        # coverage-aware saturation stay in ALL (registration covers createCustomer;
         # saturation CAPS form flooding — anti-focus, always wanted).
         _form_focus = (
-            profile != "online-attention-broad"
+            not _broad
             and str(env.get("FORM_FOCUS", "1")).strip().lower() not in ("0", "false", "no", "off")
         )
         env["FORM_FOCUS"] = "1" if _form_focus else "0"
+        # Role cycling generalized beyond gadael ONLY for the '+role' variant, so
+        # 'online-attention-broad' vs 'online-attention-broad+role' is a clean A/B on
+        # whether the registered-CUSTOMER → pre-existing-ADMIN switch (a strong refresh +
+        # a second role's code) breaks the single-role plateau.
+        if _role:
+            env.setdefault("ROLE_CYCLE_GENERAL", "1")
         # State-change replay: after a resource create/edit (form OR widget) changes
         # world state, re-visit previously-seen pages whose rendered state evolved —
         # the deliberate, evidence-gated (coverage + ui_hash change-detection) form of
@@ -699,11 +708,6 @@ def build_run_spec_for_aut(
         # The startgame mirror of the endgame replay/harvest.
         env.setdefault("REGISTER_WINDOW", "1")
         env.setdefault("REGISTER_WINDOW_MIN", "3")
-        # Generalize role cycling beyond gadael: after the registration window lands a
-        # fresh CUSTOMER session, a stall switches to the pre-existing ADMIN creds — a
-        # different role's rendered state = different code, and the switch is itself a
-        # strong refresh (fresh session + full re-explore). Needs ROLE_CYCLE_MAX_SWITCHES>=1.
-        env.setdefault("ROLE_CYCLE_GENERAL", "1")
         # Form focus = the stuck-form / large-form-first submit guards, which make the
         # agent linger on and RETRY forms. The broad variant drops just these (overrides
         # make_common_env); the registration window above stays in both.

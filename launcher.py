@@ -915,6 +915,14 @@ PRESETS["online-attention-broad"] = dict(
     ENABLE_STUCK_FORM_SUBMIT_GUARD=False,
     ENABLE_LARGE_FORM_SUBMIT_FIRST=False,
 )
+# online-attention-broad+role: broad PLUS role cycling generalized beyond gadael
+# (ROLE_CYCLE_GENERAL + one switch, set in parallel_env). After the registration window
+# lands a fresh CUSTOMER session, a stall switches to the pre-existing ADMIN role — a
+# second role's rendered code + a strong refresh. A/B against '-broad' to isolate whether
+# role switching breaks the single-role plateau.
+PRESETS["online-attention-broad+role"] = dict(
+    PRESETS["online-attention-broad"],
+)
 # full-llm: the missing 2x2 cell — targeted task window (aligned-planning) AND
 # online attention audit BOTH on. Isolates whether the two LLM decision hooks
 # compose (additive) or are redundant/interfering, on top of the shared
@@ -951,6 +959,7 @@ KEY_ABLATION_PRESETS = (
     "aligned-planning",
     "online-attention",
     "online-attention-broad",
+    "online-attention-broad+role",
     "full-llm",
 )
 
@@ -2469,7 +2478,7 @@ class AblationLauncher(tk.Tk):
         elif name == "full+audit":
             self.timeout_var.set(170)
             self._steps_spinbox.config(state="normal")
-        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "full-llm"):
+        elif name in ("aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "full-llm"):
             # LLM-hook profiles run the TEMAC-aligned 60-minute budget.
             self.timeout_var.set(60)
             self._steps_spinbox.config(state="normal")

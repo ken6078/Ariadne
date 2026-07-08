@@ -1276,3 +1276,26 @@ def test_role_cycle_generalized_beyond_gadael(monkeypatch):
     monkeypatch.setenv("ROLE_CYCLE_GENERAL", "1")
     assert _m._role_cycle_aut_allowed(_ctx("parabank")) is True
     assert _m._role_cycle_aut_allowed(_ctx("agilefant")) is True
+
+
+def test_three_online_attention_variants_distinct():
+    """Three buttons form a clean ladder: online-attention (form-focus on) →
+    -broad (form-focus off) → -broad+role (form-focus off + role cycling). Each step
+    changes exactly one dimension; everything else identical."""
+    from launcher import KEY_ABLATION_PRESETS
+    from parallel_env import make_common_env, build_run_spec_for_aut
+    assert "online-attention-broad+role" in KEY_ABLATION_PRESETS
+    c = make_common_env(rule_min=60, planning_min=0, deep_min=0, max_steps=99997,
+                        headed=False, enable_seed_urls=False)
+    def _e(p):
+        return build_run_spec_for_aut(aut_name="parabank", env=dict(c), profile=p).get("env", {})
+    base, broad, role = _e("online-attention"), _e("online-attention-broad"), _e("online-attention-broad+role")
+    # base → broad: only form focus changes
+    assert base["FORM_FOCUS"] == "1" and broad["FORM_FOCUS"] == "0"
+    assert base["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "1" and broad["ENABLE_STUCK_FORM_SUBMIT_GUARD"] == "0"
+    # broad → +role: only role cycling changes
+    assert broad.get("ROLE_CYCLE_GENERAL") in (None, "0") and role.get("ROLE_CYCLE_GENERAL") == "1"
+    assert broad["FORM_FOCUS"] == role["FORM_FOCUS"] == "0"
+    # registration window + saturation identical across all three
+    for k in ("REGISTER_WINDOW", "WRITE_SATURATION_GATE", "LLM_PLANNING", "STATE_CHANGE_REPLAY_ENDGAME"):
+        assert base.get(k) == broad.get(k) == role.get(k), f"{k} should match across variants"
