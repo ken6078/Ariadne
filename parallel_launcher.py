@@ -651,7 +651,12 @@ def _apply_cli_profile_modules(
             values["role_cycle_min_step"] = 80
             values["role_cycle_min_stall_steps"] = 5
             values["role_cycle_min_elapsed_seconds"] = 180
-            values["role_cycle_max_switches"] = 0
+            # Allow ONE role switch: after exploring as the freshly-registered CUSTOMER
+            # (account role, from the registration window), stall → switch to the
+            # pre-existing ADMIN creds. The two roles render different state (customer's
+            # own accounts vs admin config / all customers) → different code. Was 0
+            # (role cycling effectively off).
+            values["role_cycle_max_switches"] = 1
         values["enable_depth_probe_tool"] = False
         values["enable_verified_probe"] = False
         values["enable_supervisor_tool"] = False
