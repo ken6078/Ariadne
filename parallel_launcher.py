@@ -585,6 +585,11 @@ def _apply_cli_profile_modules(
     workflow_opportunity_outcome_window_steps: int,
     workflow_opportunity_no_gain_cooldown_steps: int,
 ) -> dict[str, Any]:
+    # 'online-attention-broad' is 'online-attention' with form-focus off (the split is
+    # applied later in build_run_spec_for_aut). For every base-config decision here it
+    # must behave EXACTLY like online-attention, so the A/B differs only in form focus.
+    if profile == "online-attention-broad":
+        profile = "online-attention"
     values = {
         "slow_mo": slow_mo,
         "enable_frontier_priority_policy": enable_frontier_priority_policy,

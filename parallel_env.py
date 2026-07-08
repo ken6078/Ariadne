@@ -657,10 +657,21 @@ def build_run_spec_for_aut(
     # run_ablation.sh sets must be applied here too. Without this, the key loads but
     # no LLM flag is on, so the backend never initialises (planning/Phase 2 no-op).
     env = dict(env)
-    if profile in ("online-attention", "full-llm"):
+    if profile in ("online-attention", "online-attention-broad", "full-llm"):
         env.setdefault("LLM_PLANNING", "1")
         env.setdefault("ENABLE_ONLINE_ATTENTION_AUDIT", "1")
         env.setdefault("ENABLE_LLM_VALUE_ESCALATION", "1")
+        # Form-focus split (for A/B experiments): 'online-attention' keeps the form-
+        # dwelling mechanisms; 'online-attention-broad' (or FORM_FOCUS=0) drops them so
+        # the agent explores broadly instead of grinding forms. Form-focus = the pre-login
+        # registration window + the stuck-form / large-form-first submit guards that make
+        # the agent linger on and retry forms. Coverage-aware saturation stays in BOTH
+        # (it CAPS form flooding — anti-focus, always wanted).
+        _form_focus = (
+            profile != "online-attention-broad"
+            and str(env.get("FORM_FOCUS", "1")).strip().lower() not in ("0", "false", "no", "off")
+        )
+        env["FORM_FOCUS"] = "1" if _form_focus else "0"
         # State-change replay: after a resource create/edit (form OR widget) changes
         # world state, re-visit previously-seen pages whose rendered state evolved —
         # the deliberate, evidence-gated (coverage + ui_hash change-detection) form of
@@ -683,11 +694,16 @@ def build_run_spec_for_aut(
         _force("ENABLE_STATE_TRANSITION_AWARENESS", on="0")
         _force("STATE_CHANGE_REPLAY", on="0")
         env.setdefault("STATE_CHANGE_REPLAY_ENDGAME", "1")
-        # Pre-login registration window: the first REGISTER_WINDOW_MIN minutes stay on the
-        # registration flow (createCustomer + validation branches a direct login skips).
-        # The startgame mirror of the endgame replay/harvest.
-        env.setdefault("REGISTER_WINDOW", "1")
+        # Pre-login registration window (form focus): the first REGISTER_WINDOW_MIN
+        # minutes stay on the registration flow (createCustomer + validation branches a
+        # direct login skips). The startgame mirror of the endgame replay/harvest.
+        env.setdefault("REGISTER_WINDOW", "1" if _form_focus else "0")
         env.setdefault("REGISTER_WINDOW_MIN", "3")
+        # Stuck-form / large-form-first submit guards make the agent linger on and retry
+        # forms — the 'form focus' the broad variant drops (overrides make_common_env).
+        if not _form_focus:
+            env["ENABLE_STUCK_FORM_SUBMIT_GUARD"] = "0"
+            env["ENABLE_LARGE_FORM_SUBMIT_FIRST"] = "0"
         # Graceful context refresh, SPARSE tuning. Measured yield is +0.5–1.5 per
         # refresh (fresh render of evolved state) — worth having, but frequent
         # refreshes bleed the step budget on re-logins. Schedule only after the world
