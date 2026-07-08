@@ -699,6 +699,11 @@ def build_run_spec_for_aut(
         # The startgame mirror of the endgame replay/harvest.
         env.setdefault("REGISTER_WINDOW", "1")
         env.setdefault("REGISTER_WINDOW_MIN", "3")
+        # Generalize role cycling beyond gadael: after the registration window lands a
+        # fresh CUSTOMER session, a stall switches to the pre-existing ADMIN creds — a
+        # different role's rendered state = different code, and the switch is itself a
+        # strong refresh (fresh session + full re-explore). Needs ROLE_CYCLE_MAX_SWITCHES>=1.
+        env.setdefault("ROLE_CYCLE_GENERAL", "1")
         # Form focus = the stuck-form / large-form-first submit guards, which make the
         # agent linger on and RETRY forms. The broad variant drops just these (overrides
         # make_common_env); the registration window above stays in both.

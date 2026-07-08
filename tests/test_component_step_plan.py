@@ -1258,3 +1258,21 @@ def test_auth_bootstrap_skipped_when_register_window_configured(monkeypatch):
     assert _m._register_window_configured() is False
     monkeypatch.delenv("REGISTER_WINDOW")
     assert _m._register_window_configured() is False
+
+
+def test_role_cycle_generalized_beyond_gadael(monkeypatch):
+    """Role cycling was hardcoded gadael-only (both stall + admin_first trigger gates),
+    so parabank/agilefant never switched roles regardless of ROLE_CYCLE_MAX_SWITCHES.
+    ROLE_CYCLE_GENERAL=1 opens it to any AUT; gadael stays allowed unconditionally."""
+    import main as _m
+    def _ctx(aut):
+        return SimpleNamespace(aut_name=aut)
+    # gadael: always allowed
+    monkeypatch.delenv("ROLE_CYCLE_GENERAL", raising=False)
+    assert _m._role_cycle_aut_allowed(_ctx("gadael")) is True
+    # parabank: blocked by default (historical behavior preserved)
+    assert _m._role_cycle_aut_allowed(_ctx("parabank")) is False
+    # parabank with the flag: allowed
+    monkeypatch.setenv("ROLE_CYCLE_GENERAL", "1")
+    assert _m._role_cycle_aut_allowed(_ctx("parabank")) is True
+    assert _m._role_cycle_aut_allowed(_ctx("agilefant")) is True

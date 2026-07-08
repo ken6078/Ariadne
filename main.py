@@ -23733,6 +23733,19 @@ def _role_cycle_activate_preserved_target(ctx: AgentContext, score: Dict[str, An
         return False
 
 
+def _role_cycle_aut_allowed(ctx: AgentContext) -> bool:
+    """Which AUTs may role-cycle. Historically gadael-only (its SPA role model was the
+    only one wired). ROLE_CYCLE_GENERAL=1 opens it to any AUT: the underlying switch
+    (_role_cycle_available_roles filtered by vault + _system_switch_role_for_exploration)
+    is generic, and the switch self-gates on there actually being another vault role to
+    move to (parabank/agilefant: registered CUSTOMER → pre-existing ADMIN). A role switch
+    is a strong refresh — fresh session + a different role's rendered state + full
+    re-explore (it clears _visited_links)."""
+    if getattr(ctx, "aut_name", "") == "gadael":
+        return True
+    return os.environ.get("ROLE_CYCLE_GENERAL", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _maybe_run_role_cycle_exploration(ctx: AgentContext, perception: Any, elapsed_seconds: float = 0.0) -> bool:
     if not getattr(ctx, "enable_role_cycle_exploration", False):
         return False
@@ -23741,7 +23754,7 @@ def _maybe_run_role_cycle_exploration(ctx: AgentContext, perception: Any, elapse
         return False
     if not getattr(ctx, "enable_vault_credentials", False):
         return False
-    if getattr(ctx, "aut_name", "") != "gadael":
+    if not _role_cycle_aut_allowed(ctx):
         return False
     current_step = int(getattr(ctx, "_current_step", 0) or 0)
     role_value_enabled = bool(getattr(ctx, "enable_role_value_switching", False))
@@ -23890,7 +23903,7 @@ def _maybe_run_admin_first_role_cycle(
     mode = str(getattr(ctx, "_role_cycle_mode", "stall") or "stall").strip().lower()
     if mode not in {"admin_first", "post_admin", "admin_then_lower", "knowledge_then_role"}:
         return False
-    if getattr(ctx, "aut_name", "") != "gadael":
+    if not _role_cycle_aut_allowed(ctx):
         return False
     current_role = str(getattr(ctx, "_current_role", "") or "").strip().lower()
     if current_role not in {"primary", "admin"}:
