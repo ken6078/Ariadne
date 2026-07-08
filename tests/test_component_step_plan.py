@@ -1244,3 +1244,17 @@ def test_register_window_suppresses_early_login(monkeypatch):
     ctx3 = _ctx(5)
     _m._try_vault_login_fallback(ctx3, SimpleNamespace(url="http://x/login"),
                                  reason="no_registration_found")
+
+
+def test_auth_bootstrap_skipped_when_register_window_configured(monkeypatch):
+    """The pre-seed auth-bootstrap must not pre-authenticate when the registration
+    window is enabled — that set _has_authenticated before step 1 and killed the window
+    (createCustomer stayed 0). _register_window_configured is env-only (usable before
+    _run_start_time exists)."""
+    import main as _m
+    monkeypatch.setenv("REGISTER_WINDOW", "1")
+    assert _m._register_window_configured() is True
+    monkeypatch.setenv("REGISTER_WINDOW", "0")
+    assert _m._register_window_configured() is False
+    monkeypatch.delenv("REGISTER_WINDOW")
+    assert _m._register_window_configured() is False

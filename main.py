@@ -4556,6 +4556,12 @@ def _maybe_schedule_context_refresh(ctx: AgentContext) -> None:
         )
 
 
+def _register_window_configured() -> bool:
+    """Whether the pre-login registration window is enabled (env only — usable before
+    _run_start_time is set, e.g. at the pre-seed auth-bootstrap point)."""
+    return os.environ.get("REGISTER_WINDOW", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _in_register_window(ctx: AgentContext) -> bool:
     """True during the pre-login registration window: the first REGISTER_WINDOW_MIN
     minutes, before the agent has authenticated. In this window the agent stays on the
@@ -26206,6 +26212,13 @@ def run() -> int:
                         _log("AuthBootstrap", "4gaboards generic browser login failed; falling back to normal recovery")
             except Exception as exc:
                 _log("AuthBootstrap", f"4gaboards browser pre-login skipped: {exc}")
+        elif ctx.enable_auth_bootstrap and _register_window_configured():
+            # Register window wants to run FIRST — don't pre-authenticate the session here
+            # (that set _has_authenticated before step 1 and killed the window; the whole
+            # registration/createCustomer flow then never ran). Start logged out; the
+            # registration window handles auth by creating an account, and the login
+            # safety net / auth guard logs in once the window closes.
+            _log("AuthBootstrap", f"{ctx.aut_name} pre-login skipped — registration window runs first")
         elif ctx.enable_auth_bootstrap:
             try:
                 secret = ctx.vault.reveal_secret(ctx.aut_name, "admin") if getattr(ctx, "vault", None) else None
