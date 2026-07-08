@@ -1,18 +1,27 @@
 #!/bin/bash
-# One-key launch for the online-attention-broad variant (form-focus off).
-# Sources key.sh so the LLM key is live (avoids the 401 contamination), then runs
-# via parallel_launcher. Usage:  ./run_broad.sh [aut ...]   (default: parabank)
+# One-key launch for the online-attention variants. Sources key.sh so the LLM key is
+# live (avoids the 401 contamination), then runs via parallel_launcher.
+#
+# Usage:
+#   ./run_broad.sh [aut ...]                                  # default: online-attention-broad
+#   ./run_broad.sh -p online-attention-broad+role parabank agilefant   # + role cycling
+#   ./run_broad.sh -p online-attention parabank              # form-focus variant
 set -e
 cd "$(dirname "$0")"
+
+PROFILE="online-attention-broad"
+if [ "$1" = "-p" ]; then
+    PROFILE="$2"; shift 2
+fi
+AUTS="${*:-parabank}"
 
 # Live API key (model-specific key survives; see parallel_env _env_or_value fix)
 [ -f /home/maple/AgentOccam/key.sh ] && source /home/maple/AgentOccam/key.sh
 
-AUTS="${*:-parabank}"
-echo "launching online-attention-broad for: $AUTS  (60-min budget)"
+echo "launching profile='$PROFILE' for: $AUTS  (60-min budget)"
 
 exec python3 parallel_launcher.py \
     --launch-mode sequential \
-    --profile online-attention-broad \
+    --profile "$PROFILE" \
     --rule-min 60 --planning-min 0 --deep-min 0 \
     $AUTS
