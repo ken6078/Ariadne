@@ -288,6 +288,7 @@ class AgentContext:
     _reland_after_login: str = ""             # after a refresh, re-land here once re-authenticated
     _endgame_replay_done: bool = False        # one-shot: endgame replay sweep enqueued
     _endgame_replay_queue: List[str] = field(default_factory=list)  # visited pages left to re-render
+    _register_window_refills: int = 0         # register-form re-fills done during the startgame window
     _diversity_productive_since_refresh: int = 0   # productive diversity rounds awaiting a harvest
     # Diversity navigate-bounce fuse + landing handshake + config-mode-switch payloads.
     _diversity_nav_attempts: Dict[str, int] = field(default_factory=dict)
@@ -4547,6 +4548,30 @@ def _maybe_schedule_context_refresh(ctx: AgentContext) -> None:
             f"endgame harvest: forcing final fresh context with {remaining_min:.1f}min left "
             f"({ctx._writes_since_ctx_refresh} unharvested write(s))",
         )
+
+
+def _in_register_window(ctx: AgentContext) -> bool:
+    """True during the pre-login registration window: the first REGISTER_WINDOW_MIN
+    minutes, before the agent has authenticated. In this window the agent stays on the
+    registration flow (createCustomer + its validation branches — a big chunk of code a
+    direct login skips) instead of one-shot registering and moving on. A bounded phase
+    with one job, the startgame mirror of the endgame replay/harvest. Kill switch
+    REGISTER_WINDOW=0."""
+    if os.environ.get("REGISTER_WINDOW", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    if bool(getattr(ctx, "_has_authenticated", False)):
+        return False
+    start = float(getattr(ctx, "_run_start_time", 0.0) or 0.0)
+    if not start:
+        return False
+    win = float(os.environ.get("REGISTER_WINDOW_MIN", "3") or 3)
+    if win <= 0:
+        return False
+    # A hard cap on re-fills stops a broken register form from eating the whole window.
+    if int(getattr(ctx, "_register_window_refills", 0) or 0) >= int(
+            os.environ.get("REGISTER_WINDOW_MAX_REFILLS", "12") or 12):
+        return False
+    return (time.time() - start) / 60.0 < win
 
 
 def _maybe_enqueue_endgame_replay(ctx: AgentContext) -> None:
@@ -24946,13 +24971,32 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
         if esc_result == "CONTINUE":
             return "CONTINUE"
 
+    # --- Pre-login registration window ---
+    # While in the startgame window, keep the register form re-filling (clear its
+    # filled-dedup + exempt it from write-saturation) so it is submitted several times —
+    # empty/mismatched/duplicate inputs hit the registration validation branches before a
+    # valid submit creates the account. One job, bounded by REGISTER_WINDOW_MIN.
+    if _in_register_window(ctx) and getattr(p, "page_type", None) == PageType.REGISTER_FORM:
+        try:
+            _reg_key = f"{_normalize_url(p.url)}|{_form_fingerprint(p)}"
+            if _reg_key in getattr(ctx, "_filled_states", set()):
+                ctx._filled_states.discard(_reg_key)
+                ctx._register_window_refills = int(getattr(ctx, "_register_window_refills", 0) or 0) + 1
+                _log("RegWindow", f"re-fill register form (attempt "
+                     f"{ctx._register_window_refills}) — exercising registration branches")
+            if not isinstance(getattr(ctx, "_diversity_exempt", None), set):
+                ctx._diversity_exempt = set()
+            ctx._diversity_exempt.add(_write_saturation_key(str(p.url or "")))
+        except Exception:
+            pass
+
     # --- P45-Stall: Coverage-stall registration shortcut ---
     # When coverage is stuck at 0% with no credentials, navigate to the
     # register link visible on the current page even if it isn't a login form.
     # This avoids spending all steps on BFS before reaching Tier 2 register URLs.
     # Must run BEFORE dead-end detection, which otherwise intercepts every step.
     if (ctx._deep_interaction_mode
-            and not ctx._registration_attempted
+            and (not ctx._registration_attempted or _in_register_window(ctx))
             and not ctx._registration_found
             and not ctx._has_authenticated
             and p.register_link):
@@ -25217,8 +25261,8 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
         # create its own account.
         # Flow: 1) look for register link  2) LLM scan  3) vault fallback
         if (p.has_login_form
-                and not ctx._registration_attempted
-                and not ctx._registration_found):
+                and ((not ctx._registration_attempted and not ctx._registration_found)
+                     or _in_register_window(ctx))):
             from strategies.recovery import _try_registration_before_login
             reg_result = _try_registration_before_login(ctx, p)
             if reg_result == "CONTINUE":

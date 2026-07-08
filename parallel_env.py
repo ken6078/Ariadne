@@ -683,6 +683,11 @@ def build_run_spec_for_aut(
         _force("ENABLE_STATE_TRANSITION_AWARENESS", on="0")
         _force("STATE_CHANGE_REPLAY", on="0")
         env.setdefault("STATE_CHANGE_REPLAY_ENDGAME", "1")
+        # Pre-login registration window: the first REGISTER_WINDOW_MIN minutes stay on the
+        # registration flow (createCustomer + validation branches a direct login skips).
+        # The startgame mirror of the endgame replay/harvest.
+        env.setdefault("REGISTER_WINDOW", "1")
+        env.setdefault("REGISTER_WINDOW_MIN", "3")
         # Graceful context refresh, SPARSE tuning. Measured yield is +0.5–1.5 per
         # refresh (fresh render of evolved state) — worth having, but frequent
         # refreshes bleed the step budget on re-logins. Schedule only after the world

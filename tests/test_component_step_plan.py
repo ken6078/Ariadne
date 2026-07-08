@@ -1147,3 +1147,25 @@ def test_endgame_replay_enqueues_visited_pages_in_final_window(monkeypatch):
     ctx2 = _ctx(elapsed_min=55)
     _m._maybe_enqueue_endgame_replay(ctx2)
     assert ctx2._endgame_replay_done is False
+
+
+def test_register_window_startgame_gate(monkeypatch):
+    """Pre-login registration window: active only in the first REGISTER_WINDOW_MIN
+    minutes and before auth; closes on timeout, on authentication, and after the
+    re-fill cap (so a broken register form can't eat the whole window)."""
+    import time as _t
+    import main as _m
+    monkeypatch.setenv("REGISTER_WINDOW", "1")
+    monkeypatch.setenv("REGISTER_WINDOW_MIN", "3")
+    monkeypatch.setenv("REGISTER_WINDOW_MAX_REFILLS", "12")
+    def _ctx(elapsed_min, authed=False, refills=0):
+        return SimpleNamespace(
+            _has_authenticated=authed, _register_window_refills=refills,
+            _run_start_time=_t.time() - elapsed_min * 60)
+    assert _m._in_register_window(_ctx(1)) is True            # inside window
+    assert _m._in_register_window(_ctx(5)) is False           # past 3 min
+    assert _m._in_register_window(_ctx(1, authed=True)) is False   # already logged in
+    assert _m._in_register_window(_ctx(1, refills=12)) is False    # re-fill cap hit
+    # kill switch
+    monkeypatch.setenv("REGISTER_WINDOW", "0")
+    assert _m._in_register_window(_ctx(1)) is False
