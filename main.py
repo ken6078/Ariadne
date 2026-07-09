@@ -22209,6 +22209,7 @@ from strategies.exploration import (  # noqa: E402
     _handle_idle_strategy,
     _maybe_run_workflow_opportunity,
     _maybe_run_widget_teacher,
+    _widget_teacher_candidates,
 )
 
 # ---------------------------------------------------------------------------
@@ -25360,6 +25361,20 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
     # at the same URL (e.g. modal form vs settings sections) each get tested.
     form_dedup_key = f"{_normalize_url(p.url)}|{_form_fingerprint(p)}"
 
+    # Engage an unhandled custom widget (react-select / chooser / date) BEFORE the workflow-
+    # opportunity path — otherwise a "commit" opportunity clicks Save with the form's
+    # non-text dependencies (KeystoneJS State/Author/Categories react-selects) still empty,
+    # so the field-type code never runs. Gated to UNTRIED custom-dropdown candidates so it
+    # only preempts when there is genuinely an unseen widget to learn, not on every form.
+    if getattr(ctx, "enable_widget_interaction_teacher", False):
+        try:
+            _early_widget_cands = _widget_teacher_candidates(ctx, p)
+        except Exception:
+            _early_widget_cands = []
+        if any(str(c.get("recipe")) == "open_chooser" for c in _early_widget_cands):
+            if _maybe_run_widget_teacher(ctx, p, state) == "CONTINUE":
+                return "CONTINUE"
+
     workflow_opportunity_result = _maybe_run_workflow_opportunity(
         ctx,
         p,
@@ -25375,6 +25390,11 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
         and (
             int(getattr(ctx, "_coverage_stall_count", 0) or 0) >= max(1, int(getattr(ctx, "_widget_teacher_min_stall_steps", 3) or 3))
             or form_dedup_key in ctx._filled_states
+            # Proactively probe pages that have fillable fields, so unhandled non-text
+            # widgets (react-select / date / chooser) get engaged before the agent gives up
+            # and leaves — the teacher's own tried-set + cooldowns + novelty gate keep this
+            # from re-firing on the same widget.
+            or has_fillable_fields
         )
     ):
         widget_teacher_result = _maybe_run_widget_teacher(ctx, p, state)

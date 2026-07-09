@@ -355,6 +355,21 @@ def _switch_account(ctx: AgentContext, username: str, password: str,
         or _fallback_login_selectors() is not None
     )
     if still_has_form:
+        # AJAX signin (e.g. KeystoneJS admin) keeps the login form mounted on the same URL
+        # even after a SUCCESSFUL login, so a present form is not proof of failure — and a
+        # more reliable field discovery makes this misfire more often. Confirm against a
+        # protected page first; only fall through to failure when no session exists.
+        try:
+            from strategies.blackbox_login import _verify_authenticated_session
+            _verified_url = _verify_authenticated_session(ctx, pw_page, browser)
+        except Exception:
+            _verified_url = None
+        if _verified_url:
+            _log("P41-Switch", f"Login form still present, but protected session confirmed at {_verified_url}")
+            post_url = _verified_url
+            still_has_form = False
+
+    if still_has_form:
         # Check for error messages
         try:
             err_text = pw_page.inner_text(".alert-danger") if pw_page.query_selector(".alert-danger") else ""

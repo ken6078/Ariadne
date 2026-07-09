@@ -699,6 +699,100 @@ _EDIT_UNSAFE_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Login/registration ENTRY paths (query string stripped): the only pages where filling
+# email/password is legitimate. Path-based on purpose — a redirect like
+# "/keystone/signin?from=/keystone/users/<id>" must still read as a login page, so the
+# "user" in the query must not confuse it.
+_LOGIN_REGISTER_PATH_RE = re.compile(
+    r"(sign[_-]?in|sign[_-]?up|/login|/signin|/signup|/register|"
+    r"auth/(login|register)|create[-_]account|sign_(in|up))",
+    re.IGNORECASE,
+)
+
+
+def _credential_field_kind(ff: 'FormField') -> Optional[str]:
+    """Classify a field as a credential of the account: 'password', 'identity'
+    (email/username), or None. Deliberately NARROW on identity — 'ACCOUNT' role is
+    overloaded (parabank's bank-account-number field), so identity keys only on
+    email / explicit username signals, never on the ACCOUNT role."""
+    ft = (getattr(ff, "field_type", "") or "").lower()
+    role = (getattr(ff, "semantic_role", "") or "").upper()
+    blob = " ".join([
+        getattr(ff, "name", "") or "", getattr(ff, "selector", "") or "",
+        getattr(ff, "label", "") or "", getattr(ff, "placeholder", "") or "",
+    ]).lower()
+    if ft == "password" or role == "PASSWORD" or "password" in blob or "passwd" in blob or "pwd" in blob:
+        return "password"
+    if ft == "email" or role == "EMAIL" or "email" in blob or "e-mail" in blob \
+            or "username" in blob or "user name" in blob or "userid" in blob:
+        return "identity"
+    return None
+
+
+def _guard_credential_edit_fields(ctx: 'AgentContext', state: Dict[str, Any],
+                                  fields: List['FormField'], live_page: Any) -> List['FormField']:
+    """Stop the agent from mutating the credentials of the account it is logged in as.
+
+    Editing the logged-in user's own email/password on a profile / admin-user page (e.g.
+    KeystoneJS ``/keystone/users``) silently changes the login credential and locks the
+    agent out of the AUT for the rest of the run (self-sabotage — observed capping
+    KeystoneJS coverage). Rule: login/register entry pages always allow credential fill;
+    on an account/user/profile/admin edit surface (``_EDIT_UNSAFE_URL_RE``) every
+    credential field is dropped; on any other page a password is dropped and an
+    email/username is dropped only when already pre-filled (so a blank contact-form email
+    stays fillable). Deliberately NOT gated on authentication — the sabotage fires during
+    the pre-login registration window. Kill switch CREDENTIAL_EDIT_GUARD=0."""
+    if os.environ.get("CREDENTIAL_EDIT_GUARD", "1").strip().lower() in ("0", "false", "no", "off"):
+        return fields
+    url = str(state.get("url", "") or "")
+    path = url.split("?", 1)[0].split("#", 1)[0]
+    if _LOGIN_REGISTER_PATH_RE.search(path):
+        return fields  # login / registration entry — credential fill is the whole point
+    # NOT gated on ctx._has_authenticated: the observed KeystoneJS lockout happens DURING
+    # the pre-login registration window — the admin user-management page (/keystone/users)
+    # is perceived as a REGISTER_FORM and its email/password are overwritten BEFORE the
+    # formal login flow sets _has_authenticated. An auth gate let that first sabotage
+    # through. Instead we key on the page being an account/user/profile/admin edit surface.
+    edit_unsafe = bool(_EDIT_UNSAFE_URL_RE.search(url))
+    kept: List['FormField'] = []
+    dropped: List['FormField'] = []
+    for ff in fields:
+        kind = _credential_field_kind(ff)
+        if kind is None:
+            kept.append(ff)
+            continue
+        if kind == "password":
+            # A password is only legitimately typed on a login/register entry (allowed
+            # above). Elsewhere protect it on account/user/profile/admin/settings pages; a
+            # stray password on an ordinary page has no existing credential to clobber, so
+            # keep it (avoids breaking an odd login form that isn't on a known path).
+            if not edit_unsafe:
+                kept.append(ff)
+                continue
+        else:  # identity (email / username)
+            # On an account/user/profile/admin edit surface, protect the identity
+            # unconditionally (the existing record's email). On an ordinary page, protect
+            # it only when already pre-filled — a blank email (e.g. a contact form) stays
+            # fillable so ordinary-form coverage is unaffected.
+            if not edit_unsafe:
+                prefilled = False
+                try:
+                    if live_page is not None:
+                        v = live_page.input_value(ff.selector, timeout=500)
+                        prefilled = bool((v or "").strip())
+                except Exception:
+                    prefilled = False
+                if not prefilled:
+                    kept.append(ff)
+                    continue
+        dropped.append(ff)
+    if dropped:
+        _log("CredentialGuard",
+             f"Skipped {len(dropped)} credential field(s) on non-login "
+             f"{'account/edit ' if edit_unsafe else ''}page (avoid self-lockout): "
+             f"{', '.join(str(getattr(f, 'selector', '')) for f in dropped)}")
+    return kept
+
 
 def _scan_dialog_create_actions(driver: Any, memory: Any, *, max_creates: int = 5) -> int:
     """Create top-level objects (project/product/iteration/team/user) via agilefant's
@@ -1029,6 +1123,12 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
             perception.form_fields = _filter_visible_form_fields(_live_page, perception.form_fields)
     except Exception:
         pass
+
+    # Credential self-lockout guard: never edit the logged-in account's own email/password
+    # on a non-login page (KeystoneJS /keystone/users/<id> self-edit changed the admin's
+    # login email and locked the agent out). Runs before any fill path sees the fields.
+    perception.form_fields = _guard_credential_edit_fields(
+        ctx, state, perception.form_fields, _live_page)
 
     pairs: List[Dict[str, str]] = []
     filled_selectors: set[str] = set()

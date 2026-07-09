@@ -116,6 +116,14 @@ def _protected_verify_paths_for_aut(aut_name: str) -> List[str]:
             "/requestloan.htm",
             "/updateprofile.htm",
         ] + paths
+    if aut_name in ("keystonejs", "keystone"):
+        # KeystoneJS admin logs in over AJAX and stays on /keystone/signin, so success is
+        # only confirmable by reaching an admin-only route that does NOT bounce to signin.
+        return [
+            "/keystone/users",
+            "/keystone/posts",
+            "/keystone",
+        ] + paths
     if aut_name == "realworld":
         return [
             "/",
@@ -374,6 +382,16 @@ def _discover_login_fields(page) -> Optional[Dict[str, str]]:
     No hardcoded AUT-specific selectors — uses attribute pattern matching.
     """
     try:
+        # SPA signin forms (e.g. KeystoneJS admin) render their inputs client-side and
+        # briefly re-mount them after an interaction (an empty-submit click during
+        # exploration). Querying with no wait then hits that re-render gap and finds no
+        # password field, so the whole login is (wrongly) abandoned. Wait for a visible
+        # password input to (re)appear first; no-op when one is already present, and a
+        # short timeout on genuinely password-less pages.
+        try:
+            page.wait_for_selector("input[type='password']", state="visible", timeout=2500)
+        except Exception:
+            pass
         # Find all visible input elements
         inputs = page.query_selector_all("input:visible, select:visible")
     except Exception:

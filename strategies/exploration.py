@@ -1009,18 +1009,77 @@ def _commit_after_widget_change(ctx: AgentContext, recipe: str, target: str) -> 
     return False
 
 
-def _select_after_open_chooser(ctx: AgentContext, target: str) -> bool:
+def _select_after_open_chooser(ctx: AgentContext, target: str, expected_url: str = "") -> bool:
     if not _failure_repair_enabled(ctx):
         return False
     page = getattr(ctx.runtime.browser, "page", None)
     if page is None:
         return False
     try:
+        # Re-sync to the page that actually holds the widget. The teacher decides from a
+        # perception snapshot, but the live browser page can have moved on (frontier
+        # navigation) before we act — so if the live URL differs from the perceived one,
+        # navigate back and wait for the control to render before opening it.
+        if expected_url:
+            try:
+                if str(getattr(page, "url", "") or "").rstrip("/") != str(expected_url).rstrip("/"):
+                    page.goto(expected_url, wait_until="networkidle", timeout=8000)
+            except Exception:
+                pass
+            try:
+                page.wait_for_selector(".Select-control", timeout=3000)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        # react-select (KeystoneJS admin) exposes only a click-intercepted value-item span to
+        # the observer; its menu opens on a REAL click of the .Select-control (a synthetic
+        # mousedown does not work). Open the control that owns the target (else the first
+        # control) with a Playwright click before looking for options.
+        try:
+            ctrl = None
+            try:
+                handle = page.query_selector(target)
+                if handle is not None:
+                    eh = handle.evaluate_handle(
+                        "e => e.closest('.Select-control') || "
+                        "(e.closest('.Select') && e.closest('.Select').querySelector('.Select-control'))"
+                    )
+                    ctrl = eh.as_element() if eh else None
+            except Exception:
+                ctrl = None
+            if ctrl is None:
+                ctrl = page.query_selector(".Select-control")
+            if ctrl is not None:
+                # force=True: the control is under a click-intercepting overlay in-agent, so
+                # bypass the actionability check (which made the plain click fail → menu never
+                # opened → no options).
+                ctrl.click(timeout=2000, force=True)
+                page.wait_for_timeout(400)
+        except Exception:
+            pass
+        # MENU options first. react-select's *current value* span also carries
+        # role=option (#react-select-N--value-item) even when closed, so a bare
+        # "[role=option]" clicks the value display and never the menu — target the menu
+        # container explicitly and exclude value-items from the generic role selector.
+        # Current value — pick an option DIFFERENT from it. Selecting the value already
+        # shown ("Draft" when the field is Draft) changes nothing and exercises no new
+        # onChange/save code, so it must be skipped to get a real state transition.
+        current_val = ""
+        try:
+            _cv = page.query_selector(".Select-value-label, .Select-value, .Select-placeholder")
+            current_val = ((_cv.inner_text(timeout=500) if _cv else "") or "").strip().lower()
+        except Exception:
+            current_val = ""
         selectors = [
-            "[role='option']",
+            ".Select-menu-outer .Select-option",  # react-select v1 (KeystoneJS admin)
+            ".Select-menu .Select-option",
+            ".Select-option",
             ".dropdown-menu li:not(.disabled) a",
             ".dropdown-menu button:not([disabled])",
             "ul[role='listbox'] li",
+            "[role='option']:not([id*='value'])",
         ]
         for selector in selectors:
             loc = page.locator(selector)
@@ -1033,7 +1092,20 @@ def _select_after_open_chooser(ctx: AgentContext, target: str) -> bool:
                     text = (item.inner_text(timeout=500) or "").strip()
                     if not text or _WORKFLOW_NEGATIVE_RE.search(text):
                         continue
-                    item.click(timeout=2500)
+                    # Skip the option that is already selected — picking it changes nothing
+                    # and exercises no onChange/save code. react-select marks the current
+                    # option with .is-selected / aria-selected; the value-text match is a
+                    # backup for other dropdown libs.
+                    try:
+                        _cls = (item.get_attribute("class") or "")
+                        _asel = (item.get_attribute("aria-selected") or "").lower()
+                    except Exception:
+                        _cls, _asel = "", ""
+                    if "is-selected" in _cls or _asel == "true":
+                        continue
+                    if current_val and text.strip().lower() == current_val:
+                        continue  # skip the already-selected value → force a real change
+                    item.click(timeout=2500, force=True)
                     page.wait_for_timeout(500)
                     _record_failure_repair(
                         ctx,
@@ -1111,6 +1183,22 @@ def _widget_teacher_candidates(ctx: AgentContext, p: Perception) -> List[Dict[st
             elif "save" in lower or "submit" in lower:
                 continue
 
+        # Custom div-based dropdowns / comboboxes (react-select, select2, chosen, …) that
+        # native select_option / fill cannot drive. Detected STRUCTURALLY (selector / role),
+        # never by prompt text: a react-select renders its CURRENT VALUE ("Draft", an author
+        # name), so the "choose/select" text test above always misses it. This is the
+        # generic "an interactive widget the rules can't fill -> open it and learn" path so
+        # unseen widgets are engaged, not skipped.
+        if not recipe and (
+            role == "option"
+            or re.search(
+                r"(react-select|select-control|select__|\bselect2\b|\bchosen\b|"
+                r"combobox|multiselect|\bchooser\b|dropdown-toggle)",
+                f"{selector} {lower}",
+            )
+        ):
+            recipe, score, reason = "open_chooser", 80, "custom dropdown/chooser widget"
+
         if not recipe:
             continue
         key = f"{current_url}|{selector}|{recipe}"
@@ -1146,7 +1234,17 @@ def _maybe_run_widget_teacher(ctx: AgentContext, p: Perception, state: Dict[str,
     min_stall = max(1, int(getattr(ctx, "_widget_teacher_min_stall_steps", 3) or 3))
     graph = getattr(ctx, "_graph_plan_context_latest", {}) or {}
     frontier_count = len(graph.get("frontier_hints") or []) if isinstance(graph, dict) else 0
-    if stall < min_stall and not frontier_count:
+    # Engage novel, never-tried non-text widgets (react-select & other custom dropdowns)
+    # PROACTIVELY: the teacher exists to LEARN an unseen widget, which should not require
+    # first burning min_stall steps of zero coverage on it. _widget_teacher_candidates
+    # already excludes tried/cooled widgets, so a returned open_chooser/select/toggle
+    # candidate is genuinely novel and worth one probe now.
+    _preview_candidates = _widget_teacher_candidates(ctx, p)
+    has_novel_widget = any(
+        str(c.get("recipe")) in {"open_chooser", "select_alternative", "toggle_control"}
+        for c in _preview_candidates
+    )
+    if stall < min_stall and not frontier_count and not has_novel_widget:
         return "DONE"
 
     from main import (
@@ -1274,6 +1372,17 @@ def _maybe_run_widget_teacher(ctx: AgentContext, p: Perception, state: Dict[str,
                 "reason": str(candidate.get("reason") or ""),
             },
         }
+        # For a custom-dropdown chooser, open+select directly on the CURRENT live page
+        # FIRST. The generic browser.execute(click) on the value-item span is intercepted,
+        # and its failure recovery navigates back to the list view — so doing it first
+        # leaves the page stale (no .Select-control) by the time we look for the menu.
+        if recipe == "open_chooser" and _select_after_open_chooser(
+            ctx, selector, expected_url=str(getattr(p, "url", "") or "")
+        ):
+            ctx._recent_actions.append(f"WidgetTeacher:open_chooser {selector}")
+            _log("WidgetTeacher", f"open_chooser direct open+select -> {selector}")
+            return "CONTINUE"
+
         result = ctx.runtime.browser.execute(ActionCommand(
             goal_id="widget_teacher",
             action_name=action_name,
@@ -1283,7 +1392,7 @@ def _maybe_run_widget_teacher(ctx: AgentContext, p: Perception, state: Dict[str,
             if recipe == "toggle_control":
                 _commit_after_widget_change(ctx, recipe, selector)
             elif recipe == "open_chooser":
-                _select_after_open_chooser(ctx, selector)
+                _select_after_open_chooser(ctx, selector, expected_url=str(getattr(p, "url", "") or ""))
             ctx._recent_actions.append(f"WidgetTeacher:{recipe} {selector}")
             return "CONTINUE"
         _record_action_failure(ctx, reason=f"widget_teacher_{recipe}_failed")

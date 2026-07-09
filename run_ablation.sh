@@ -72,6 +72,19 @@ _docker_compose_stop() {
 AUT="${1:-}"
 PROFILE="${2:-}"
 
+# The online-attention '-broad' family (broad / +role / +config / +auto) is launched by
+# parallel_env.py, which pre-exports every variant-specific flag (form-focus split, role
+# cycling, config re-saturation, agentic levers) and then calls us. For run_ablation.sh's
+# own profile dispatch they behave as the online-attention base cell, so collapse the name
+# into that branch — but keep the full label for the results tag (ABLATION_PROFILE /
+# STRATEGY_NAME) so runs stay distinguishable. The pre-exported deltas survive because the
+# online-attention branch either leaves those flags untouched or reads them as ${VAR:-...}.
+ABLATION_PROFILE_LABEL="$PROFILE"
+case "$PROFILE" in
+  online-attention-broad|online-attention-broad+role|online-attention-broad+config|online-attention-broad+auto)
+    PROFILE="online-attention" ;;
+esac
+
 if [[ -z "$AUT" || -z "$PROFILE" ]]; then
   echo "Usage: bash run_ablation.sh <aut> <profile>"
   echo "  aut:     timeoff | nodebb | petclinic | keystonejs | faveo | mern | phpmyadmin | gadael"
@@ -281,14 +294,19 @@ else
 fi
 
 echo "[$(date '+%H:%M:%S')] Waiting for $AUT to be ready..."
+_aut_ready=0
 for i in $(seq 1 "$HEALTH_TIMEOUT"); do
   if curl -sf -o /dev/null "$HEALTH_URL"; then
     echo "[$(date '+%H:%M:%S')] $AUT ready after ${i}s"
+    _aut_ready=1
     break
   fi
   sleep 1
 done
-if ! curl -sf -o /dev/null "$HEALTH_URL"; then
+# Use the loop result, not a fresh probe: apps like NodeBB flap briefly right after they
+# first answer (server restarts during coverage instrumentation / plugin load), and a
+# single confirming curl would fail on that transient and kill an already-up run.
+if [ "$_aut_ready" != "1" ]; then
   echo "ERROR: $AUT not responding after ${HEALTH_TIMEOUT}s"
   _docker_compose_ablation logs
   exit 1
@@ -522,8 +540,13 @@ case "$PROFILE" in
     export ENABLE_COT_MUTATIONS=0
     export ENABLE_DELETE_COMMANDER=0
     export ENABLE_KNOWLEDGE_PERSISTENCE=0
-    export LLM_CLASSIFY=0
-    export LLM_FILL=0
+    # Default OFF (this cell is the rule-first / cheap ablation), but allow an experiment
+    # to turn LLM classification / value-fill back on from the environment — needed for
+    # AUTs like KeystoneJS whose admin forms are mostly complex widgets (relationship /
+    # date / markdown / image) that rule-based random values cannot fill, so the LLM must
+    # supply values. Preserves the ablation default while enabling `LLM_FILL=1 ...`.
+    export LLM_CLASSIFY="${LLM_CLASSIFY:-0}"
+    export LLM_FILL="${LLM_FILL:-0}"
     export ENABLE_LLM_DIAGNOSTIC=0
     export TWO_PHASE=0
     export ENABLE_DEEP_AUDIT=0
@@ -545,8 +568,12 @@ case "$PROFILE" in
     export FRONTIER_PRIORITY_EARLY_STEPS="${FRONTIER_PRIORITY_EARLY_STEPS:-240}"
     export FRONTIER_PRIORITY_STALL_STEPS="${FRONTIER_PRIORITY_STALL_STEPS:-4}"
     export FRONTIER_PRIORITY_COOLDOWN_STEPS="${FRONTIER_PRIORITY_COOLDOWN_STEPS:-1}"
-    export ENABLE_STUCK_FORM_SUBMIT_GUARD=1
-    export ENABLE_LARGE_FORM_SUBMIT_FIRST=1
+    # Default ON, but respect a caller's pre-set value: the online-attention '-broad'
+    # variants drop the form-dwelling submit guards (parallel_env exports these as 0) so
+    # the agent explores broadly instead of grinding forms. A hard '=1' here would clobber
+    # that A/B distinction back to form-focus.
+    export ENABLE_STUCK_FORM_SUBMIT_GUARD="${ENABLE_STUCK_FORM_SUBMIT_GUARD:-1}"
+    export ENABLE_LARGE_FORM_SUBMIT_FIRST="${ENABLE_LARGE_FORM_SUBMIT_FIRST:-1}"
     export ENABLE_SEED_URLS=0
     export ENABLE_PRESEED=0
     export ENABLE_STRUCTURED_OBSERVER=1
@@ -567,7 +594,11 @@ case "$PROFILE" in
       export ENABLE_ROLE_VALUE_SWITCHING=0
       export ENABLE_ROLE_CYCLE_EXPLORATION=0
     elif [ "$PROFILE" = "role-value" ] || [ "$PROFILE" = "aligned-planning" ] || [ "$PROFILE" = "online-attention" ] || [ "$PROFILE" = "full-llm" ]; then
-      export ENABLE_WIDGET_INTERACTION_TEACHER=0
+      # Default OFF for this cell, but allow an experiment to enable the widget-interaction
+      # teacher — it is what learns to drive non-text widgets (react-select / date / chooser)
+      # that rule-based fill cannot, so AUTs like KeystoneJS need it. Preserves the ablation
+      # default while enabling `ENABLE_WIDGET_INTERACTION_TEACHER=1`.
+      export ENABLE_WIDGET_INTERACTION_TEACHER="${ENABLE_WIDGET_INTERACTION_TEACHER:-0}"
       export ENABLE_WORKFLOW_SUCCESS_REFLECTION=1
       export ENABLE_WORKFLOW_TODO_LEDGER=1
       export ENABLE_STATE_TRANSITION_AWARENESS=0
@@ -935,8 +966,8 @@ case "$PROFILE" in
 esac
 
 # ---- Tag results dir with profile name ----
-export ABLATION_PROFILE="$PROFILE"
-export STRATEGY_NAME="${STRATEGY_NAME:-$PROFILE}"
+export ABLATION_PROFILE="$ABLATION_PROFILE_LABEL"
+export STRATEGY_NAME="${STRATEGY_NAME:-$ABLATION_PROFILE_LABEL}"
 export AUT_ROOT_URL="${AUT_ROOT_URL:-http://${AUT_HOST}:${AUT_PORT}/}"
 export AUT_HEALTHCHECK_URL="${AUT_HEALTHCHECK_URL:-$HEALTH_URL}"
 

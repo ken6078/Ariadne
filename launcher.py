@@ -530,6 +530,12 @@ FEATURES = [
     ("ENABLE_AUTH_BOOTSTRAP",       "Minimal Login Account",        True),
     ("ENABLE_VAULT_CREDENTIALS",    "Vault Credentials (fallback)", True),
     ("ENABLE_COV_VISIBLE",          "Coverage Visible",             True),
+    # OFF (default) = do NOT reset white-box coverage at start, so the reported number
+    # includes the app's boot/module-load coverage — the SAME basis as the TEMAC baseline
+    # crawler (which never resets). ON re-enables the old clean-slate reset. keystone was
+    # under-reported ~19pts by the reset (boot 36% > agent 31%); most AUTs explore past
+    # boot so are unaffected, but reporting all runs no-reset keeps the comparison fair.
+    ("ISTANBUL_RESET_ON_START",     "Coverage Reset On Start (OFF = fair vs baseline)", False),
     ("ENABLE_STRUCTURED_OBSERVER",  "Structured Observer",          False),
     ("ENABLE_GRAPH_PLAN_CONTEXT",   "GraphPlan Context",            False),
     ("ENABLE_WIDGET_INTERACTION_TEACHER","Widget Interaction Teacher", False),
@@ -637,6 +643,7 @@ FEATURE_GROUPS = [
     ]),
     ("Runtime & Display", [
         "ENABLE_COV_VISIBLE",
+        "ISTANBUL_RESET_ON_START",
         "HEADED_MODE",
     ]),
 ]
@@ -915,6 +922,11 @@ PRESETS["online-attention"] = dict(
     ENABLE_TARGETED_MICRO_REPAIR=False,
     ENABLE_ACTION_TYPED_GROUNDING=False,
     TARGETED_REJECT_WEAK_GROUNDING=False,
+    # Generic widget-interaction teacher: lets the agent LEARN to drive non-text custom
+    # widgets (react-select / date / chooser) that rule-based fill cannot — needed for
+    # AUTs like KeystoneJS whose admin forms are mostly such widgets. Structural detection,
+    # not per-AUT. Gated on stall/novel-widget so it does not over-fire elsewhere.
+    ENABLE_WIDGET_INTERACTION_TEACHER=True,
 )
 # online-attention-broad: online-attention with form focus OFF (the stuck-form /
 # large-form-first submit guards that make the agent linger on and retry forms). The
@@ -2683,8 +2695,11 @@ class AblationLauncher(tk.Tk):
 
     def _detect_profile(self) -> str:
         """Detect which preset matches current toggles."""
-        current = {env_var: self.feat_vars[env_var].get() for env_var, _, _ in FEATURES}
-        defaults = {env_var: default for env_var, _, default in FEATURES}
+        # Measurement/orthogonal toggles that do not define an ablation profile — excluded
+        # so flipping them (e.g. the coverage-reset switch) does not force "custom".
+        _ignore = {"ISTANBUL_RESET_ON_START"}
+        current = {env_var: self.feat_vars[env_var].get() for env_var, _, _ in FEATURES if env_var not in _ignore}
+        defaults = {env_var: default for env_var, _, default in FEATURES if env_var not in _ignore}
 
         for name, overrides in PRESETS.items():
             expected = dict(defaults)
