@@ -25,3 +25,7 @@ AUTZIPS/
 
 # Screenshots
 screenshot/
+
+# PyInstaller build artifacts (were 394MB, stripped from history)
+dist/
+build/
