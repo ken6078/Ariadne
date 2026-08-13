@@ -423,6 +423,18 @@ class PlaywrightDriver(BrowserPort):
         self.close()
         self.start()
 
+    def soft_reset_context(self) -> None:
+        """Close and reopen a fresh browser context but RESTORE the session cookie.
+
+        Same cold-cache / fresh-DOM benefit as hard_reset_context (the server re-renders
+        every revisited page against evolved state), WITHOUT logging the AUT out. For apps
+        whose re-login is not a plain form (gadael authenticates via a REST bootstrap the
+        generic auth guard can't reproduce), dropping the session leaves the whole run on a
+        login wall. Snapshotting storage_state before close means start() re-injects it."""
+        self.snapshot_storage_state()
+        self.close()
+        self.start()
+
     def execute_interaction_steps(self, anchor_selector: str, value: str,
                                   steps: list) -> "ActionResult":
         """Run a learned step-plan against a widget the native fill can't handle

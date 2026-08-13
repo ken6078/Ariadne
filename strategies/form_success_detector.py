@@ -176,6 +176,20 @@ class FormSuccessDetector:
         # Step 1: Check for error messages
         errors = self._scan_errors(page)
         if errors:
+            # Authoritative override: a submit that navigates OFF the submitted
+            # page onto a different, non-login page is a success regardless of any
+            # banner text — a real failure keeps you on the same form. Bootstrap
+            # success alerts also carry role="alert", so a greeting like
+            # "Welcome back!" can be mis-scanned as an error and trap the agent in
+            # an endless re-login loop. The URL move is the definitive signal.
+            _post_norm = self._normalize_url(post_url)
+            _pre_norm = self._normalize_url(pre_url)
+            if _post_norm != _pre_norm and "login" not in _post_norm.lower():
+                _log("P51-Decision",
+                     f"Ignoring scanned banner(s) {errors} — submit navigated "
+                     f"{pre_url} → {post_url} (URL move overrides error scan)")
+                errors = []
+        if errors:
             j = FormSubmitJudgment(
                 timestamp=time.time(), url=pre_url, form_type=form_type,
                 similarity_score=1.0, decision_method="error_detected",
@@ -342,11 +356,21 @@ class FormSuccessDetector:
             ".form-error", ".invalid-feedback", ".has-error .help-block",
             ".validation-error", ".field-error",
         ]
+        # Positive/neutral variants that carry role="alert" or .alert too
+        # (Bootstrap etc.) — these are NOT errors and must not be scanned as such.
+        _positive_markers = (
+            "alert-success", "alert-info", "alert-warning", "alert-primary",
+            "text-success", "text-info", "is-valid", "notification-success",
+            "toast-success",
+        )
         for sel in selectors:
             try:
                 els = page.query_selector_all(sel)
                 for el in els:
                     if el.is_visible():
+                        cls = (el.get_attribute("class") or "").lower()
+                        if any(m in cls for m in _positive_markers):
+                            continue  # success/info banner, not an error
                         text = (el.text_content() or "").strip()
                         if text and len(text) > 3:
                             errors.append(text[:200])

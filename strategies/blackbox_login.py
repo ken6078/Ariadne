@@ -1180,6 +1180,10 @@ def _try_gadael_rest_browser_login(
         "/rest/admin/departments",
         "/rest/account/requests",
         "/rest/account/personal",
+        # Manager-only users (isAccount=False department approvers) 404 on every
+        # admin/account probe above, which mislabelled a SUCCESSFUL manager login
+        # as failed and blocked the cross-role approval switch.
+        "/rest/manager/waitingrequests",
     ]
 
     try:
@@ -1187,6 +1191,11 @@ def _try_gadael_rest_browser_login(
             """async ({username, password, verifyCandidates}) => {
                 let lastError = "";
                 try {
+                    // Gadael rejects formlogin while a session is already active
+                    // ("Access denied for logged in users" -> HTTP 500). When switching
+                    // roles (e.g. admin -> account) the browser still carries the previous
+                    // role's session cookie, so clear it first.
+                    try { await fetch('/rest/logout', {credentials: 'include'}); } catch (e) {}
                     const loginResp = await fetch('/rest/anonymous/formlogin', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
@@ -1694,9 +1703,42 @@ def login_breakthrough(ctx: "AgentContext", perception, step: int) -> Optional[s
     """
     _log("P50-Breakthrough", f"=== Login breakthrough attempt (step={step}) ===")
 
+    # Action-level dead-login guard: once a login has actually SUCCEEDED this run a
+    # session exists, so re-running the login flow only re-submits the login form and
+    # bounces /login <-> app (timeoff called this 418x in one run -> 65 pages). Skip it.
+    # The perception-time guard alone can't catch logins that happen inside one step's
+    # reason_and_act; gating here at the submit source stops every path. _session_established
+    # is set ONLY on a confirmed generic_login success below (not on merely leaving /login),
+    # so a genuine first login always proceeds.
+    if getattr(ctx, "_session_established", False):
+        # Also quiet the login-pressure tracker: because we skip the real login below,
+        # record_login_attempt() never runs, so pressure._authenticated stays False and
+        # should_force_login() would re-invoke this every step (15049 no-op calls in one
+        # run). Mark it authenticated to stop that, and return None (NOT "CONTINUE") so the
+        # main loop proceeds to normal exploration instead of `continue`-spinning a step.
+        try:
+            if getattr(ctx, "_p50_login_pressure", None) is not None:
+                ctx._p50_login_pressure.mark_authenticated()
+        except Exception:
+            pass
+        _log("P50-Breakthrough", "Session already established this run — skipping re-login")
+        return None
+
     # Determine login URL for this AUT
     aut_root = ctx.aut_url.rstrip("/")
     _login_url = None  # Let generic_login discover via _LOGIN_PATHS scan
+
+    def _mark_session_established():
+        # Confirmed login success -> mark sticky and capture the real authenticated
+        # landing URL so the perception guard can jump there instead of the raw root.
+        ctx._session_established = True
+        try:
+            _pg = getattr(ctx.runtime.browser, "page", None)
+            _url = str(getattr(_pg, "url", "") or "")
+            if _url and "login" not in _url.lower() and "signin" not in _url.lower():
+                ctx._app_landing_url = _url
+        except Exception:
+            pass
 
     # Strategy 1: Try previously discovered credentials
     creds = discover_credentials_blackbox(ctx)
@@ -1704,6 +1746,7 @@ def login_breakthrough(ctx: "AgentContext", perception, step: int) -> Optional[s
         _log("P50-Breakthrough", "Trying known credentials")
         if generic_login(ctx, creds["username"], creds["password"], login_url=_login_url):
             ctx._p50_login_pressure.record_login_attempt(step, True)
+            _mark_session_established()
             _log("P50-Breakthrough", "Login succeeded with known credentials")
             return "CONTINUE"
         _log("P50-Breakthrough", "Known credentials failed")
@@ -1718,6 +1761,7 @@ def login_breakthrough(ctx: "AgentContext", perception, step: int) -> Optional[s
                 _log("P50-Breakthrough", "Trying bootstrap credential")
                 if generic_login(ctx, secret["username"], secret["password"], login_url=_login_url):
                     ctx._p50_login_pressure.record_login_attempt(step, True)
+                    _mark_session_established()
                     _log("P50-Breakthrough", "Login succeeded with bootstrap credential")
                     return "CONTINUE"
 
@@ -1729,10 +1773,12 @@ def login_breakthrough(ctx: "AgentContext", perception, step: int) -> Optional[s
             _log("P50-Breakthrough", "Registration succeeded — now logging in")
             if generic_login(ctx, reg_creds["username"], reg_creds["password"], login_url=_login_url):
                 ctx._p50_login_pressure.record_login_attempt(step, True)
+                _mark_session_established()
                 return "CONTINUE"
             # Maybe auto-logged in after registration
             if ctx._has_authenticated:
                 ctx._p50_login_pressure.record_login_attempt(step, True)
+                _mark_session_established()
                 return "CONTINUE"
 
     # Strategy 4: Vault fallback (semi-blackbox)
@@ -1746,6 +1792,7 @@ def login_breakthrough(ctx: "AgentContext", perception, step: int) -> Optional[s
                     ctx._vault_login_used = True
                     ctx._vault_login_attempted = True
                     ctx._p50_login_pressure.record_login_attempt(step, True)
+                    _mark_session_established()
                     return "CONTINUE"
                 ctx._vault_login_attempted = True
 

@@ -410,13 +410,16 @@ def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> boo
 
     try:
         _log("GadaelRecipe", "Completing account absence request form")
-        values = {
-            "#adbsenceBeginDate": "2026-06-01",
+        # The two date fields are AngularStrap bs-datepickers: their ng-model is a
+        # Date object. A plain text fill sets the DOM .value but NOT the model, so
+        # the 'Continue' button stays ng-disabled and the wizard never advances
+        # (absence-edit was reached 150x/run without ever submitting). Set the model
+        # through the framework instead. Hour fields are ordinary text inputs.
+        hour_values = {
             "#absenceBeginHour": "09:00",
-            "#adbsenceEndDate": "2026-06-03",
             "#absenceEndHour": "17:00",
         }
-        for selector, value in values.items():
+        for selector, value in hour_values.items():
             try:
                 el = page.query_selector(selector)
                 if el and el.is_visible():
@@ -425,6 +428,43 @@ def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> boo
                         ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, selector)
             except Exception:
                 continue
+
+        # Set both datepicker ng-models to real Date objects. Dates must be in the
+        # FUTURE relative to the server clock and land on working days, or Gadael
+        # rejects the request ('no working periods' / past date). Compute the next
+        # Monday at least two weeks out, through Wednesday (all business days).
+        date_set = 0
+        try:
+            date_set = int(page.evaluate(
+                """() => {
+  if (!window.angular) return 0;
+  let $p;
+  try { $p = angular.element(document).injector().get('$parse'); } catch (e) { return 0; }
+  let b = new Date(Date.now() + 14 * 864e5);
+  while (b.getDay() !== 1) { b = new Date(b.getTime() + 864e5); }  // roll to Monday
+  b.setHours(9, 0, 0, 0);
+  const e = new Date(b.getTime() + 2 * 864e5);  // Wednesday same week
+  e.setHours(17, 0, 0, 0);
+  const specs = [['#adbsenceBeginDate', b], ['#adbsenceEndDate', e]];
+  let n = 0;
+  specs.forEach(function (s) {
+    const el = document.querySelector(s[0]);
+    if (!el) return;
+    const expr = el.getAttribute('ng-model');
+    const sc = angular.element(el).scope();
+    if (!expr || !sc) return;
+    sc.$apply(function () { $p(expr).assign(sc, s[1]); });
+    n++;
+  });
+  return n;
+}"""
+            ) or 0)
+            if date_set and ctx.last_state_hash:
+                for selector in ("#adbsenceBeginDate", "#adbsenceEndDate"):
+                    ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, selector)
+        except Exception as exc:
+            _log("GadaelRecipe", f"datepicker ng-model set failed: {exc}")
+        _log("GadaelRecipe", f"datepicker ng-model set on {date_set} field(s)")
 
         # Pick the first visible entitlement/quantity button, avoiding AM/PM
         # and header sort buttons. This selects an actual leave balance row.
@@ -464,14 +504,32 @@ def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> boo
                 continue
         if not clicked:
             return False
+        # Angular SPA never reaches networkidle; a short settle is enough for the
+        # digest that swaps step 1 (dates) for step 2 (the confirmation summary).
         try:
-            page.wait_for_load_state("networkidle", timeout=5000)
+            page.wait_for_timeout(800)
         except Exception:
             pass
+
+        # Step 2 is the vacation-request summary: a 'Save' button commits the
+        # request and drives the server-side rights / distribution / consumption
+        # logic. The recipe must click Save itself — left to the generic agent it
+        # clicked 'Cancel' first and abandoned the request. Never click Cancel.
         try:
-            page.wait_for_timeout(500)
-        except Exception:
-            pass
+            for selector in ("button:has-text('Save')", "button:has-text('Confirm')"):
+                btn = page.query_selector(selector)
+                if btn and btn.is_visible():
+                    btn.click()
+                    if ctx.last_state_hash:
+                        ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, selector)
+                    _log("GadaelRecipe", f"Committed absence request via {selector}")
+                    try:
+                        page.wait_for_timeout(800)
+                    except Exception:
+                        pass
+                    break
+        except Exception as exc:
+            _log("GadaelRecipe", f"absence request save step failed: {exc}")
         return True
     except Exception as exc:
         _log("GadaelRecipe", f"Account absence request recipe failed: {exc}")

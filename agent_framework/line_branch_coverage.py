@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 from urllib.request import urlopen
 
 
@@ -132,6 +133,19 @@ class IstanbulImplementation(ITelemetryCollector):
             branch_vector=list(self._merged_branch_vector),
         )
 
+    def get_merged_payload(self) -> Dict[str, Any]:
+        """Per-file union payload accumulated so far (empty if only vector data
+        was merged). Enables post-hoc scope filtering / auditing."""
+        return dict(self._merged_payload)
+
+    def scope_counts(self, exclude_pattern: Optional[str] = None) -> Dict[str, int]:
+        """Covered/total counts over the merged payload for a scope (optionally
+        excluding files matching ``exclude_pattern``). Returns empty dict when no
+        per-file payload is available."""
+        if not self._merged_payload:
+            return {}
+        return payload_scope_counts(self._merged_payload, exclude_pattern=exclude_pattern)
+
     def _merge_bool_vectors(self, old: List[bool], new: List[bool]) -> List[bool]:
         size = max(len(old), len(new))
         merged: List[bool] = []
@@ -151,7 +165,26 @@ def normalize_istanbul_payload(payload: Any) -> Dict[str, Any]:
     return payload
 
 
-def istanbul_payload_to_snapshot(payload: Dict[str, Any]) -> LineBranchCoverageSnapshot:
+def _file_excluded(fname: str, file_cov: Dict[str, Any], exclude_re: Optional[re.Pattern]) -> bool:
+    """True if this istanbul file record should be dropped from the scope.
+
+    Matches the exclusion regex against the payload key AND the record's own
+    ``path`` field (istanbul keys are usually the relative path, but some
+    middlewares key by an opaque id and carry the path inside the record).
+    """
+    if exclude_re is None:
+        return False
+    candidates = [str(fname)]
+    p = file_cov.get("path")
+    if isinstance(p, str):
+        candidates.append(p)
+    return any(exclude_re.search(c) for c in candidates)
+
+
+def istanbul_payload_to_snapshot(
+    payload: Dict[str, Any], exclude_pattern: Optional[str] = None
+) -> LineBranchCoverageSnapshot:
+    exclude_re = re.compile(exclude_pattern) if exclude_pattern else None
     line_values: List[Any] = []
     branch_values: List[Any] = []
     if isinstance(payload, dict):
@@ -160,6 +193,8 @@ def istanbul_payload_to_snapshot(payload: Dict[str, Any]) -> LineBranchCoverageS
             if not isinstance(file_cov, dict):
                 continue
             if not looks_like_istanbul_file_coverage(file_cov):
+                continue
+            if _file_excluded(fname, file_cov, exclude_re):
                 continue
             s_dict = file_cov.get("s") or {}
             if isinstance(s_dict, dict) and s_dict:
@@ -179,6 +214,21 @@ def istanbul_payload_to_snapshot(payload: Dict[str, Any]) -> LineBranchCoverageS
         line_vector=[coerce_coverage_value_to_bool(value) for value in line_values],
         branch_vector=[coerce_coverage_value_to_bool(value) for value in branch_values],
     )
+
+
+def payload_scope_counts(
+    payload: Dict[str, Any], exclude_pattern: Optional[str] = None
+) -> Dict[str, int]:
+    """Return covered/total statement and branch counts for a payload, optionally
+    excluding files whose path matches ``exclude_pattern`` (e.g. browser
+    ``public/js`` assets to obtain a server-source-only scope)."""
+    snap = istanbul_payload_to_snapshot(payload, exclude_pattern=exclude_pattern)
+    return {
+        "covered_lines": sum(1 for v in snap.line_vector if v),
+        "total_lines": len(snap.line_vector),
+        "covered_branches": sum(1 for v in snap.branch_vector if v),
+        "total_branches": len(snap.branch_vector),
+    }
 
 
 def looks_like_istanbul_file_coverage(file_cov: Dict[str, Any]) -> bool:

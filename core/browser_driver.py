@@ -21,6 +21,7 @@ from __future__ import annotations
 import enum
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from difflib import unified_diff
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -117,18 +118,32 @@ class BrowserSnapshotDriver:
         and visible text node count.
         """
         page = self._get_page()
+        _timing = os.environ.get("STEP_TIMING", "0").strip() in ("1", "true", "yes", "on")
+        _t = time.perf_counter if _timing else None
 
         # Wait for the page to be fully loaded
+        _t0 = _t() if _t else 0
         self._wait_for_ready(page)
+        _t_wait = (_t() - _t0) if _t else 0
 
         url = page.url
+        _t0 = _t() if _t else 0
         capture_runtime_html = getattr(self._browser, "capture_runtime_html", None)
         if callable(capture_runtime_html):
             html = str(capture_runtime_html() or "")
         else:
             html = page.content()
+        _t_html = (_t() - _t0) if _t else 0
+        _t0 = _t() if _t else 0
         text_content = self._extract_visible_text(page, max_chars=self._visible_text_max_chars)
+        _t_text = (_t() - _t0) if _t else 0
+        _t0 = _t() if _t else 0
         node_count = self._count_visible_text_nodes(page)
+        _t_nodes = (_t() - _t0) if _t else 0
+        if _timing:
+            _log("StepTiming",
+                 f"snapshot: wait={_t_wait*1000:.0f}ms html={_t_html*1000:.0f}ms(len={len(html)}) "
+                 f"text={_t_text*1000:.0f}ms nodes={_t_nodes*1000:.0f}ms")
         return PageSnapshot(url=url, html=html, text_content=text_content,
                             visible_text_node_count=node_count)
 
@@ -327,9 +342,19 @@ class BrowserSnapshotDriver:
         raise RuntimeError("Cannot access Playwright page from the wrapped browser driver")
 
     def _wait_for_ready(self, page: Any) -> None:
-        """Wait for the page to reach a usable state."""
+        """Wait for the page to reach a usable state.
+
+        The networkidle timeout is env-tunable (WAIT_READY_NETWORKIDLE_MS). A SPA that polls
+        in the background (gadael's Angular app) NEVER reaches networkidle, so the wait always
+        burns the FULL timeout — measured at ~5s per snapshot, the dominant per-step cost
+        (~30s/step, DOM processing itself is only ~20ms). domcontentloaded has already fired
+        by then, so a short networkidle budget captures the settled DOM without the stall."""
+        _ni_ms = max(0, int(os.environ.get("WAIT_READY_NETWORKIDLE_MS", "5000") or 0))
         try:
-            page.wait_for_load_state("networkidle", timeout=5000)
+            if _ni_ms > 0:
+                page.wait_for_load_state("networkidle", timeout=_ni_ms)
+            else:
+                page.wait_for_load_state("domcontentloaded", timeout=3000)
         except Exception:
             try:
                 page.wait_for_load_state("domcontentloaded", timeout=3000)

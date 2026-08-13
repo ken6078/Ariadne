@@ -163,6 +163,7 @@ class BlackBoxCoverageTracker:
             covered_branches=covered_branches,
             total_branches=total_branches,
         )
+        server_source = self._server_source_scope_metrics()
 
         behavior_vs_code = {
             "behavior_coverage": {
@@ -202,6 +203,39 @@ class BlackBoxCoverageTracker:
                 }
                 for resource_type, milestone in sorted(self._resource_milestones.items())
             },
+            **({"server_source_scope": server_source} if server_source else {}),
+        }
+
+    def _server_source_scope_metrics(self) -> Dict[str, Any]:
+        """Compute a server-source-only coverage scope (e.g. excluding browser
+        ``public/js`` assets) when ``AUT_COVERAGE_SERVER_SOURCE_EXCLUDE`` is set,
+        by filtering the collector's per-file union payload. Directly comparable
+        to server-source benchmarks (e.g. TEMAC) for merged full-app AUTs.
+        Best-effort: returns {} when no pattern or no per-file payload."""
+        pattern = str(os.environ.get("AUT_COVERAGE_SERVER_SOURCE_EXCLUDE", "") or "").strip()
+        if not pattern:
+            return {}
+        collector = getattr(self, "_telemetry_collector", None)
+        scope_fn = getattr(collector, "scope_counts", None)
+        if not callable(scope_fn):
+            return {}
+        try:
+            counts = scope_fn(pattern)
+        except Exception:
+            return {}
+        if not counts or not counts.get("total_lines"):
+            return {}
+        cl, tl = counts["covered_lines"], counts["total_lines"]
+        cb, tb = counts.get("covered_branches", 0), counts.get("total_branches", 0)
+        return {
+            "scope": "server-source-only",
+            "exclude_pattern": pattern,
+            "line_coverage_rate": round(100.0 * cl / tl, 2) if tl else 0.0,
+            "branch_coverage_rate": round(100.0 * cb / tb, 2) if tb else 0.0,
+            "covered_lines": cl,
+            "total_lines": tl,
+            "covered_branches": cb,
+            "total_branches": tb,
         }
 
     def save_to_disk(self) -> str:
@@ -226,7 +260,27 @@ class BlackBoxCoverageTracker:
         payload["coverage_trust"] = payload["summary"].get("coverage_trust", {})
         with open(output_path, "w", encoding="utf-8") as file:
             json.dump(payload, file, ensure_ascii=False, indent=2)
+        self._dump_raw_istanbul_payload(output_path)
         return output_path
+
+    def _dump_raw_istanbul_payload(self, coverage_path: str) -> None:
+        """Persist the collector's per-file union payload next to coverage.json so
+        any coverage scope (full-app / server-source-only) can be recomputed or
+        audited after the run without re-running the AUT. Best-effort/no-op when
+        the collector carries only aggregate vector data."""
+        collector = getattr(self, "_telemetry_collector", None)
+        getter = getattr(collector, "get_merged_payload", None)
+        if not callable(getter):
+            return
+        try:
+            merged = getter()
+            if not merged:
+                return
+            raw_path = os.path.join(os.path.dirname(coverage_path), "coverage_raw_istanbul.json")
+            with open(raw_path, "w", encoding="utf-8") as file:
+                json.dump(merged, file, ensure_ascii=False)
+        except Exception:
+            return
 
     def load_code_coverage_baseline(self, path: str) -> Optional[Dict[str, Any]]:
         """Seed accumulated line/branch coverage from a prior coverage.json.

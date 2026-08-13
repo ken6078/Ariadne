@@ -69,14 +69,20 @@ RECOVERY_DIAGNOSTIC_SYSTEM = (
     "prerequisite steps might be needed (e.g. must create an account before configuring LDAP, "
     "must enable a feature before its settings appear).\n"
     "3. ERROR FEEDBACK INTERPRETATION — parse error messages and suggest concrete fixes "
-    "(correct value format, different field order, missing required fields).\n\n"
+    "(correct value format, different field order, missing required fields).\n"
+    "4. CROSS-ROLE WORKFLOW REASONING — some workflows span roles: an item one role "
+    "created can sit in a pending/waiting state (e.g. 'Waiting approval') that only a "
+    "different role (manager, approver, admin) can advance. If the page or history "
+    "shows such pending state and another credentialed role is available, plan a "
+    "switch_role action (value = role name) followed by navigation toward that role's "
+    "review/approval area.\n\n"
     "Reply with ONLY a JSON object (no markdown, no explanation outside JSON):\n"
     "{\n"
     '  "diagnosis": "one-sentence summary of the problem",\n'
     '  "actions": [\n'
-    '    {"type": "navigate|click|fill|back|skip|wait", '
+    '    {"type": "navigate|click|fill|back|skip|wait|switch_role", '
     '"selector": "CSS selector or null", '
-    '"value": "value or null", '
+    '"value": "value or null (for switch_role: the role name)", '
     '"reason": "why this action"}\n'
     "  ],\n"
     '  "confidence": 0.0 to 1.0\n'

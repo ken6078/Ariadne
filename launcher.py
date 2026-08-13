@@ -295,6 +295,13 @@ AUTS = {
         "coverage_ready": True,
         "coverage_experimental": False,
         "coverage_scope": "full-app",
+        # Browser (Angular) client files are instrumented under /app/public/js and keyed
+        # RELATIVE TO /app/public (see gadael_source_coverage_register.js:122 relativeClientName),
+        # so their istanbul keys are "js/<name>.js" — NOT "public/js/...". Server files are keyed
+        # relative to /app (app.js, api/, modules/, rest/, schema/...). Excluding "^js/" therefore
+        # yields a server-source-only sub-metric directly comparable to TEMAC's server-source scope;
+        # full-app remains the primary number.
+        "coverage_server_source_exclude": r"^js/",
         "benchmark_comparable": True,
         "build_on_start": True,
         # Public first-run route. This creates no hidden data and remains
@@ -2553,6 +2560,7 @@ class AblationLauncher(tk.Tk):
         env["WORKFLOW_OPPORTUNITY_NO_GAIN_COOLDOWN_STEPS"] = str(max(0, self.workflow_opp_cooldown_var.get()))
         env["AUT_COVERAGE_TOOL"] = str(info.get("coverage_tool", ""))
         env["AUT_COVERAGE_SCOPE"] = str(info.get("coverage_scope", "full-app"))
+        env["AUT_COVERAGE_SERVER_SOURCE_EXCLUDE"] = str(info.get("coverage_server_source_exclude", ""))
         env["AUT_COVERAGE_EXPERIMENTAL"] = "1" if info.get("coverage_experimental") else "0"
         env["AUT_BENCHMARK_COMPARABLE"] = "1" if info.get("benchmark_comparable", True) else "0"
         env["DISABLE_AUTO_COVERAGE_DETECTION"] = "1" if info.get("coverage_experimental") else "0"

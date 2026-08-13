@@ -94,7 +94,7 @@ Ariadne 是一個封閉的 **感知 → 決策 → 執行 → 評估** 迴圈，
 
 ```mermaid
 flowchart LR
-    subgraph INIT["初始化層"]
+    subgraph INIT["初始化層 §3.1"]
         A0["環境建置<br/>compose · harness · 憑證"]
     end
     subgraph PER["感知與分析層 §3.2"]
@@ -104,8 +104,8 @@ flowchart LR
         D0{"決策狀態控制器"}
         D1["規則式策略"]
         D2["LLM 診斷／修復"]
-        D0 --> D1
-        D0 --> D2
+        D0 -->|"正常路徑"| D1
+        D0 -->|"接地失敗/卡關"| D2
     end
     subgraph FB["回饋與評估層 §3.6"]
         F0["結果診斷"]
@@ -116,13 +116,15 @@ flowchart LR
         M1[("PlanTree")]
         M2[("ResourcePool")]
     end
-    A0 --> P0 --> D0
-    D1 --> EX["瀏覽器執行"]
-    D2 --> EX
-    EX --> F0 --> F1
+    A0 -->|"就緒環境+種子帳號"| P0
+    P0 -->|"結構化觀察"| D0
+    D1 -->|"動作指令"| EX["瀏覽器執行"]
+    D2 -->|"修復動作"| EX
+    EX -->|"執行結果/DOM"| F0
+    F0 -->|"診斷結果"| F1
     F1 -. "覆蓋率增量" .-> D0
-    F0 -- "更新" --> MEM
-    MEM -. "工作記憶" .-> D0
+    F0 -- "寫入更新" --> MEM
+    MEM -. "工作記憶(現況/計畫/前置)" .-> D0
     MEM -. "接地提示" .-> P0
 ```
 
@@ -164,6 +166,7 @@ Sitemap 是一張逐步建立的有向圖 $G=(S,E)$。每觀測到一個新頁�
 
 ```mermaid
 flowchart TD
+    START(("初始")) -- "進入 AUT" --> S0
     S0["s0 · /login<br/>widgets: email, password, LoginBtn<br/>captured: —"]
     S1["s1 · /dashboard<br/>captured: SESSION ✔<br/>(success)"]
     S2["s2 · /login?error<br/>nav_fail_weight+1<br/>(dead-end)"]
@@ -181,13 +184,16 @@ PlanTree 不記錄頁面，而記錄**一個高層目標如何被拆解並推進
 
 ```mermaid
 flowchart TD
-    G["Goal: 申請請假<br/>status=ACTIVE"]
+    G(["Goal: 申請請假<br/>status=ACTIVE"])
     T1["T1 · 開啟 /absences/new<br/>pre: SESSION · status=SUCCESS"]
     T2["T2 · 填寫請假表單<br/>pre: 表單欄位 · status=ACTIVE"]
     T3["T3 · 送出<br/>post: 狀態轉移"]
-    T4["T4 · 驗證成功訊號"]
+    T4(["T4 · 驗證成功訊號"])
     A1["alt · 欄位接地失敗<br/>→ live micro-repair (§3.4)"]
-    G --> T1 --> T2 --> T3 --> T4
+    G -->|"展開子任務"| T1
+    T1 -->|"SESSION 就緒"| T2
+    T2 -->|"欄位已填"| T3
+    T3 -->|"狀態轉移成功"| T4
     T3 -. "grounding fail" .-> A1
     A1 -. "repair 後重試" .-> T3
 ```
@@ -224,17 +230,17 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    SM[("Sitemap<br/>世界狀態")] --> D{"決策：<br/>下一步"}
-    PT[("PlanTree<br/>任務計畫")] --> D
-    RP[("ResourcePool<br/>前置條件")] --> D
-    D --> NA["resource-ready 且<br/>依賴滿足的步驟"]
-    NA --> EX["執行"]
-    EX --> UP["更新記憶"]
-    UP --> SM
-    UP --> PT
-    UP --> RP
+    SM[("Sitemap<br/>世界狀態")] -->|"現在在哪/去過哪"| D{"決策：<br/>下一步"}
+    PT[("PlanTree<br/>任務計畫")] -->|"要做什麼"| D
+    RP[("ResourcePool<br/>前置條件")] -->|"資源是否就緒"| D
+    D -->|"選定步驟"| NA["resource-ready 且<br/>依賴滿足的步驟"]
+    NA -->|"動作指令"| EX["執行"]
+    EX -->|"執行結果"| UP["更新記憶"]
+    UP -->|"新狀態/邊"| SM
+    UP -->|"任務進度"| PT
+    UP -->|"新資源 ID"| RP
     RP -. "缺資源時" .-> PR["插入 producer 節點<br/>(§3.4.1 mutation-aware revisit)"]
-    PR --> PT
+    PR -->|"補上前置任務"| PT
 ```
 
 **圖 3.4** 三記憶協同：決策取 Sitemap／PlanTree／ResourcePool 交集選下一步；當 consumer 缺前置資源時，插入 producer 節點並（經 §3.4.1 的 mutation-aware revisit）在資源產生後導回原本被擋住的下游路由。
@@ -243,14 +249,14 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    SRC["來源頁面<br/>URL / href / action / &lt;select&gt; options"]
-    SRC --> HARV["收割 (rule)<br/>_harvest_real_ids_from_page<br/>依通用 Id 後綴慣例分桶"]
-    HARV --> GATE{"守門<br/>_is_real_resource_id<br/>(含數字·無空白)"}
-    GATE -- "否" --> DROP["丟棄 (Springfield/John…)"]
-    GATE -- "是" --> POOL[("_resource_id_pool<br/>ACCOUNT: [12345,…]<br/>STORY: [42,…]<br/>→ logs/resource_id_pool.json")]
-    POOL --> MATCH{"配對目標欄位"}
-    MATCH -- "同名識別欄位<br/>(rule: 終端 token)" --> R1["填入真實 ID<br/>fromAccountId→payeeAccount"]
-    MATCH -- "泛化 reference 欄位<br/>(LLM: Phase 2 escalation)" --> R2["填入真實 ID<br/>#objectIdInput"]
+    SRC(["來源頁面<br/>URL / href / action / &lt;select&gt; options"])
+    SRC -->|"頁面原始文字/屬性"| HARV["收割 (rule)<br/>_harvest_real_ids_from_page<br/>依通用 Id 後綴慣例分桶"]
+    HARV -->|"候選 ID"| GATE{"守門<br/>_is_real_resource_id<br/>(含數字·無空白)"}
+    GATE -- "否(假值)" --> DROP(["丟棄 (Springfield/John…)"])
+    GATE -- "是(真實 ID)" --> POOL[("_resource_id_pool<br/>ACCOUNT: [12345,…]<br/>STORY: [42,…]<br/>→ logs/resource_id_pool.json")]
+    POOL -->|"依型別取用"| MATCH{"配對目標欄位"}
+    MATCH -- "同名識別欄位<br/>(rule: 終端 token)" --> R1(["填入真實 ID<br/>fromAccountId→payeeAccount"])
+    MATCH -- "泛化 reference 欄位<br/>(LLM: Phase 2 escalation)" --> R2(["填入真實 ID<br/>#objectIdInput"])
 ```
 
 **圖 3.5** 填值層跨表單真實 ID 收割與重用：規則式收割（通用 `Id` 慣例）＋守門入池，再以終端-token 規則或 LLM escalation 配對到後續表單的識別欄位，取代合成假值。
@@ -279,12 +285,12 @@ flowchart TD
 ```mermaid
 flowchart TD
     T{"證據 gate<br/>時間 / 狀態成長 / coverage 停滯 / mutation 訊號"}
-    T -- "皆不成立" --> SKIP["跳過（續行 BFS）"]
+    T -- "皆不成立" --> SKIP(["跳過（續行 BFS）"])
     T -- "任一成立" --> C["蒐集封閉候選集<br/>未訪問邊 · 被忽略連結<br/>created-object / workflow-todo / prereq-window"]
-    C --> LLM["一次有界 LLM 呼叫 (temp=0)<br/>輸入: 覆蓋率 · 結構化快照 · 近期注意力"]
-    LLM --> OUT["受限輸出<br/>≤3 boost_urls · ≤2 boost_families<br/>≤2 deprioritize_families"]
-    OUT --> ADJ["有時限·會衰減的 frontier 調整<br/>boost≈1.25–4.0/24步 · penalty≈1–2/20步<br/>repeat-boost 衰減"]
-    ADJ --> FR["規則式 BFS/frontier 驅動器<br/>(唯一實際執行動作者)"]
+    C -->|"候選集+覆蓋率快照"| LLM["一次有界 LLM 呼叫 (temp=0)<br/>輸入: 覆蓋率 · 結構化快照 · 近期注意力"]
+    LLM -->|"受限 JSON"| OUT["受限輸出<br/>≤3 boost_urls · ≤2 boost_families<br/>≤2 deprioritize_families"]
+    OUT -->|"權重調整指令"| ADJ["有時限·會衰減的 frontier 調整<br/>boost≈1.25–4.0/24步 · penalty≈1–2/20步<br/>repeat-boost 衰減"]
+    ADJ -->|"重排後前沿佇列"| FR["規則式 BFS/frontier 驅動器<br/>(唯一實際執行動作者)"]
     FR -. "產出新 mutation 訊號" .-> T
 ```
 
@@ -302,11 +308,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    W["資源寫入提交<br/>(create/edit 改變世界狀態)"]
-    W --> R["重訪先前頁面"]
-    R --> H{"session／快取狀態？"}
-    H -- "hot-session 重訪<br/>(cache hit·同 session)" --> Z["伺服器不重渲染<br/>→ 覆蓋 0 新行 ✗"]
-    H -- "每 N 次提交：<br/>graceful context refresh<br/>(丟 cookie+cache·重進)" --> S["伺服器對演化狀態重渲染<br/>auth guard 重登<br/>→ +N 新行 ✔ (實測 +383/hop)"]
+    W(["資源寫入提交<br/>(create/edit 改變世界狀態)"])
+    W -->|"世界狀態已變"| R["重訪先前頁面"]
+    R -->|"帶當前 session/cache"| H{"session／快取狀態？"}
+    H -- "hot-session 重訪<br/>(cache hit·同 session)" --> Z(["伺服器不重渲染<br/>→ 覆蓋 0 新行 ✗"])
+    H -- "每 N 次提交：<br/>graceful context refresh<br/>(丟 cookie+cache·重進)" --> S(["伺服器對演化狀態重渲染<br/>auth guard 重登<br/>→ +N 新行 ✔ (實測 +383/hop)"])
 ```
 
 **圖 3.7** 狀態變更重放：hot-session 重訪因快取／同 session 覆蓋 0 新行；graceful context refresh 每 N 次提交丟 cookie＋cache 重進，逼伺服器重渲染演化後狀態，是意外 rebuild 增益的刻意版本。
@@ -316,17 +322,19 @@ flowchart TD
 當**廣度耗盡**——frontier 已空、可寫表單皆已提交過——agent 原本會 dead-end。Ariadne 改以**輸入多樣性戰役（input diversity campaign）**作為正向終局策略：回訪一個**已成功提交過寫入**的表單並重新填值；填值迴圈的**等價類輪替（equivalence-class rotation）**每輪推進到下一類輸入——`valid → excessive → zero → negative → boundary`——因而觸發 happy path 從未走到的伺服器驗證分支（圖 3.8）。此機制解釋了 form-heavy AUT（如 Parabank）為何 **branch coverage（~60–65%）遠高於 line coverage**：agent 在少數交易端點上以多樣輸入窮盡其分支，而非展開更多頁面。
 
 ```mermaid
-flowchart LR
-    F["已提交寫入的表單"] --> C1["valid<br/>(happy path)"]
-    C1 --> C2["excessive<br/>(超上限)"]
-    C2 --> C3["zero"]
-    C3 --> C4["negative"]
-    C4 --> C5["boundary"]
-    C1 -.-> B1["分支: 驗證通過"]
-    C2 -.-> B2["分支: 超額拒絕"]
-    C3 -.-> B3["分支: 零值檢查"]
-    C4 -.-> B4["分支: 負值拒絕"]
-    C5 -.-> B5["分支: 邊界條件"]
+flowchart TD
+    START(["已提交寫入的表單"])
+    START -->|"取下一等價類重填"| ROT{"等價類輪替"}
+    ROT -- "valid" --> B1["happy path<br/>→ 分支: 驗證通過"]
+    ROT -- "excessive(超上限)" --> B2["→ 分支: 超額拒絕"]
+    ROT -- "zero" --> B3["→ 分支: 零值檢查"]
+    ROT -- "negative" --> B4["→ 分支: 負值拒絕"]
+    ROT -- "boundary" --> B5["→ 分支: 邊界條件"]
+    B1 -->|"覆蓋新驗證行"| DONE(["涵蓋各驗證分支"])
+    B2 --> DONE
+    B3 --> DONE
+    B4 --> DONE
+    B5 --> DONE
 ```
 
 **圖 3.8** 輸入多樣性戰役：對已提交表單以等價類輪替重填，逐輪打到 happy path 未達的驗證分支——form-heavy AUT 高 branch／低 line 的來源。

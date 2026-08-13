@@ -55,6 +55,8 @@ class _OpenAIBackend(_LLMBackend):
         self._model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
 
     def chat(self, system: str, user: str, *, temperature: float = 0.3, max_tokens: int = 1024) -> str:
+        import time as _time
+        _t0 = _time.perf_counter()
         resp = self._client.chat.completions.create(
             model=self._model,
             messages=[
@@ -64,6 +66,8 @@ class _OpenAIBackend(_LLMBackend):
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        if os.environ.get("STEP_TIMING", "0").strip() in ("1", "true", "yes", "on"):
+            _log("StepTiming", f"LLM chat: {(_time.perf_counter()-_t0)*1000:.0f}ms (prompt~{len(system)+len(user)} chars)")
         return resp.choices[0].message.content or ""
 
 
@@ -78,11 +82,15 @@ class _GeminiBackend(_LLMBackend):
         self._model = genai.GenerativeModel(model_name)
 
     def chat(self, system: str, user: str, *, temperature: float = 0.3, max_tokens: int = 1024) -> str:
+        import time as _time
         prompt = f"{system}\n\n{user}"
+        _t0 = _time.perf_counter()
         resp = self._model.generate_content(
             prompt,
             generation_config={"temperature": temperature, "max_output_tokens": max_tokens},
         )
+        if os.environ.get("STEP_TIMING", "0").strip() in ("1", "true", "yes", "on"):
+            _log("StepTiming", f"LLM chat: {(_time.perf_counter()-_t0)*1000:.0f}ms (prompt~{len(prompt)} chars)")
         return resp.text or ""
 
 
@@ -489,6 +497,8 @@ class LLMFormService:
         coverage_branch_pct: float = 0.0,
         unvisited_known_routes: Optional[List[str]] = None,
         behavioral_gap_summary: Optional[Dict[str, Any]] = None,
+        current_role: str = "",
+        available_roles: Optional[List[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """LLM diagnostic reasoner — semantic disambiguation, causal reasoning,
         error interpretation.  Returns a structured action plan.
@@ -548,6 +558,20 @@ class LLMFormService:
         if visible_text:
             # Truncate to avoid blowing token budget
             user_parts.append(f"Visible page text (truncated):\n{visible_text[:1500]}")
+
+        # Cross-role context: lets the LLM reason about workflows that need a
+        # different role to advance (e.g. approve a 'Waiting approval' request).
+        if current_role:
+            user_parts.append(f"Current exploration role: {current_role}")
+        other_roles = [r for r in (available_roles or []) if r and r != current_role]
+        if other_roles:
+            user_parts.append(
+                "Other credentialed roles available via switch_role: "
+                + ", ".join(other_roles)
+                + ". If an item is stuck in a pending/waiting state that this role "
+                "cannot advance (e.g. awaiting manager approval), switch to the "
+                "responsible role and complete that step."
+            )
 
         # Coverage-Aware context (Layer 4)
         if coverage_line_pct > 0:
@@ -610,7 +634,7 @@ class LLMFormService:
                 actions = []
 
             # Sanitise actions
-            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation"}
+            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation", "switch_role"}
             clean_actions = []
             for a in actions[:10]:  # cap at 10 actions
                 if not isinstance(a, dict):
@@ -818,7 +842,7 @@ class LLMFormService:
                 msg_analysis = []
 
             # Parse actions
-            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation"}
+            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation", "switch_role"}
             actions = []
             for a in (result.get("actions") or [])[:10]:
                 if not isinstance(a, dict):
@@ -918,7 +942,7 @@ class LLMFormService:
             diagnosis = str(result.get("diagnosis", ""))
             confidence = float(result.get("confidence", 0.5))
 
-            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation"}
+            valid_types = {"navigate", "click", "fill", "back", "skip", "wait", "request_elevation", "switch_role"}
 
             def _clean_actions(raw_actions: Any) -> List[Dict[str, Any]]:
                 if not isinstance(raw_actions, list):

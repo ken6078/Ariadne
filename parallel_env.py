@@ -518,6 +518,7 @@ def build_gui_parallel_env(
     env["RESULTS_ALIAS_SCOPE"] = "aut"
     env["AUT_COVERAGE_TOOL"] = str(info.get("coverage_tool", ""))
     env["AUT_COVERAGE_SCOPE"] = str(info.get("coverage_scope", "full-app"))
+    env["AUT_COVERAGE_SERVER_SOURCE_EXCLUDE"] = str(info.get("coverage_server_source_exclude", ""))
     env["AUT_COVERAGE_EXPERIMENTAL"] = "1" if info.get("coverage_experimental") else "0"
     env["AUT_BENCHMARK_COMPARABLE"] = "1" if info.get("benchmark_comparable", True) else "0"
     env["DISABLE_AUTO_COVERAGE_DETECTION"] = "1" if info.get("coverage_experimental") else "0"

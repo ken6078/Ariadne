@@ -1584,6 +1584,17 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                     _log("DynSelect", f"{ff.selector}: coerced select value '{value}' -> '{coerced}'")
                     source = "select_option"
                     value = coerced
+                    # Seed the resource pool with the REAL id this reference <select>
+                    # resolves to. A reference select's option VALUE is often an opaque
+                    # token (parabank #fromAccountId option 'ag4y88sj'); only the coerced
+                    # value is the real account number ('13677'). Pooling it lets a sibling
+                    # reference *text* field (billpay payee.accountNumber / verifyAccount)
+                    # reuse a real id instead of a synthetic one — the parabank reuse-break
+                    # that left transaction forms failing "Account is required".
+                    if _resource_reuse:
+                        _rk_sel = _identity_role_key(ff)
+                        if _rk_sel and _is_real_resource_id(str(coerced)):
+                            _resource_pool_add(ctx, _rk_sel, str(coerced))
             # Record the final enumerated value pending submit: if a later COMMIT of
             # this form carries a different enum value than its previous commit, that
             # is a possible mode switch (see _record_submit_write_effect).
@@ -1785,6 +1796,13 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                         audit = _recipe_audit.get(cep["selector"])
                         if audit:
                             _component_memory.remember_failure(audit["signature"], audit["recipe_type"])
+
+        # Angular datepickers just filled as plain text still have an unset ng-model
+        # (a Date object), so a 'Continue'/submit gate stays ng-disabled. Correct the
+        # model through the framework right after the text fill — no-op unless real
+        # Angular date inputs are present, so non-Angular date fields are unaffected.
+        if fill_many_pairs:
+            _sweep_angular_datepickers(ctx)
 
         if _component_memory:
             for pair in pairs:
@@ -2074,8 +2092,16 @@ _SWEEP_FIND_EMPTY_JS = r"""
   let form = null;
   if (hintSel) { try { const h = document.querySelector(hintSel); if (h) form = h.closest('form'); } catch (e) {} }
   if (!form) {
+    // Pages can carry several <form>s (parabank billpay.htm has 4: payee form + nav/search).
+    // Prefer a SUBMITTABLE form (one with a submit control) that still has empty fillable
+    // fields — that is the form about to be posted — over a stray nav/search form that would
+    // otherwise win the raw max-empty tiebreak and leave the real form's required fields blank.
+    const forms = [...document.querySelectorAll('form')];
+    const submittable = forms.filter((f) => f.querySelector(
+      'input[type=submit],button[type=submit],button:not([type]),input[type=image]'));
+    const pool = submittable.length ? submittable : forms;
     let best = -1;
-    for (const f of document.querySelectorAll('form')) {
+    for (const f of pool) {
       const n = [...f.querySelectorAll('input,select,textarea')].filter(fillable).length;
       if (n > best) { best = n; form = f; }
     }
@@ -2134,10 +2160,68 @@ def _completeness_value(field: Dict[str, Any]) -> str:
     return "Test"
 
 
-def _sweep_required_empty_fields(ctx: AgentContext) -> int:
+_ANGULAR_DATEPICKER_SWEEP_JS = r"""() => {
+  if (!window.angular) return 0;
+  let $parse;
+  try { $parse = angular.element(document).injector().get('$parse'); } catch (e) { return 0; }
+  const now = new Date();
+  const begin = new Date(now.getTime() + 7 * 864e5); begin.setHours(9, 0, 0, 0);
+  const end = new Date(now.getTime() + 9 * 864e5); end.setHours(17, 0, 0, 0);
+  let n = 0;
+  const inputs = Array.prototype.slice.call(document.querySelectorAll('input[ng-model]')).filter(function (e) {
+    const ng = e.getAttribute('ng-model') || '';
+    return e.offsetParent && !e.disabled &&
+      (e.hasAttribute('bs-datepicker') || /date/i.test(e.id) || /date/i.test(ng)) &&
+      !((e.value || '').trim());
+  });
+  inputs.forEach(function (el) {
+    try {
+      const expr = el.getAttribute('ng-model');
+      const sc = angular.element(el).scope();
+      if (!sc || !expr) return;
+      const sig = (expr + ' ' + (el.id || '') + ' ' + (el.name || ''));
+      const val = /end|until|fin|stop|to\b/i.test(sig) ? end : begin;
+      sc.$apply(function () { $parse(expr).assign(sc, val); });
+      n++;
+    } catch (e) {}
+  });
+  return n;
+}"""
+
+
+def _sweep_angular_datepickers(ctx: AgentContext) -> int:
+    """Fill Angular datepicker inputs (e.g. AngularStrap bs-datepicker) that native text
+    fill cannot drive: typing sets the DOM value but not the ng-model Date object, so a
+    downstream 'next'/'continue' button stays ng-disabled and the (often multi-step) form
+    can never be submitted. Detected by the widget signature (bs-datepicker attribute or a
+    date-typed ng-model), not by AUT — the recipe applies to any Angular date widget. Each
+    empty date input's ng-model is set to a valid future Date through the framework
+    ($parse assign). Returns the count filled. Kill switch ANGULAR_DATEPICKER_SWEEP=0."""
+    if os.environ.get("ANGULAR_DATEPICKER_SWEEP", "1").strip().lower() in ("0", "false", "no", "off"):
+        return 0
+    driver = getattr(ctx.runtime, "browser", None)
+    page = getattr(driver, "page", None)
+    if page is None:
+        return 0
+    try:
+        n = int(page.evaluate(_ANGULAR_DATEPICKER_SWEEP_JS) or 0)
+    except Exception:
+        return 0
+    if n:
+        _log("DatepickerSweep", f"filled {n} Angular datepicker field(s) via ng-model")
+    return n
+
+
+def _sweep_required_empty_fields(ctx: AgentContext, scope_selector: str = "") -> int:
     """Fill every visible, enabled, empty fillable control in the target <form> just
     before submit (server-validated forms don't set HTML `required`, so we can't gate
-    on it). Returns the count filled. Kill switch FORM_COMPLETENESS_SWEEP=0."""
+    on it). Returns the count filled. Kill switch FORM_COMPLETENESS_SWEEP=0.
+
+    scope_selector: anchor of the form being submitted (e.g. the submit container). When
+    given it pins the sweep to THAT form instead of _last_filled_selector's form — the
+    fix for multi-form pages (parabank billpay.htm has 4 forms) where the stale
+    last-filled hint or the max-empty tiebreak scoped to the wrong form and the real
+    payee form was posted empty ('Payee name is required')."""
     if os.environ.get("FORM_COMPLETENESS_SWEEP", "1").strip().lower() in ("0", "false", "no", "off"):
         return 0
     driver = getattr(ctx.runtime, "browser", None)
@@ -2152,7 +2236,7 @@ def _sweep_required_empty_fields(ctx: AgentContext) -> int:
     # fields broke login once — same guard the inline-edit/create scans use).
     if url and _EDIT_UNSAFE_URL_RE.search(url):
         return 0
-    hint = str(getattr(ctx, "_last_filled_selector", "") or "")
+    hint = str(scope_selector or "") or str(getattr(ctx, "_last_filled_selector", "") or "")
     try:
         fields = page.evaluate(_SWEEP_FIND_EMPTY_JS, hint) or []
     except Exception:
@@ -2480,10 +2564,15 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
     # Reset write-effect awareness for this submit attempt (None = unknown).
     ctx._last_submit_committed = None
     ctx._last_submit_write_effects = []
+    # Angular datepicker widgets: native text fill leaves the ng-model (a Date object)
+    # unset, so a 'continue'/'next' gate stays ng-disabled — set them through the
+    # framework first (widget-type recipe, applies to any Angular date input).
+    _sweep_angular_datepickers(ctx)
     # Form completeness: fill any required field the per-perception fill loop left
     # empty (namespaced-id selector collapse, perception miss, spent re-attempt) so we
     # don't submit into an "is required" wall the one-field-at-a-time repair can't clear.
-    _sweep_required_empty_fields(ctx)
+    # Pass the submit container so the sweep pins the form being posted (multi-form pages).
+    _sweep_required_empty_fields(ctx, scope_selector=container_selector or "")
     # ...then re-sync confirm/verify fields to their base's FINAL value (resource-reuse
     # may have swapped the base after the confirm first mirrored it → mismatch rejection).
     _sync_confirm_fields(ctx)

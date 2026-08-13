@@ -32,6 +32,10 @@ RIGHT_NAME = os.environ.get("GADAEL_BOOTSTRAP_RIGHT", "Research Annual Leave")
 SEED_USER_EMAIL = os.environ.get("GADAEL_BOOTSTRAP_USER", "seed.user@example.invalid")
 SEED_USER_PASSWORD = os.environ.get("GADAEL_BOOTSTRAP_USER_PASSWORD", "SeedPass123!")
 START_DATE = os.environ.get("GADAEL_BOOTSTRAP_START_DATE", "2026-01-01")
+# The right renewal must span the run's clock plus future-dated requests. Default
+# to a wide window; the recipe files leave a couple of weeks ahead of "now".
+RENEWAL_START_YEAR = os.environ.get("GADAEL_BOOTSTRAP_RENEWAL_START_YEAR", "2026")
+RENEWAL_FINISH_YEAR = os.environ.get("GADAEL_BOOTSTRAP_RENEWAL_FINISH_YEAR", "2027")
 
 
 class GadaelClient:
@@ -138,13 +142,28 @@ def _login(client: GadaelClient) -> None:
 
 
 def _ensure_department(client: GadaelClient) -> Dict[str, Any]:
+    # minActiveUsers must be 0: the seed account is the department's only member,
+    # and a non-zero floor makes Gadael reject its leave request ("N people must
+    # be available in the department"), leaving the request wizard's final Save a
+    # no-op — the exact wall that blocked the account leave workflow.
     existing = _find_exact(client, "/rest/admin/departments", "name", DEPARTMENT_NAME)
     if existing:
-        _log(f"Department exists: {DEPARTMENT_NAME}")
+        dep_id = _ref_id(existing)
+        if dep_id and int(existing.get("minActiveUsers", 0) or 0) != 0:
+            try:
+                client.put(
+                    f"/rest/admin/departments/{urllib.parse.quote(dep_id)}",
+                    {"_id": dep_id, "name": DEPARTMENT_NAME, "minActiveUsers": 0},
+                )
+                _log("Lowered department minActiveUsers to 0")
+            except RuntimeError as exc:
+                _log(f"Could not lower minActiveUsers: {exc}")
+        else:
+            _log(f"Department exists: {DEPARTMENT_NAME}")
         return existing
     created = client.post(
         "/rest/admin/departments",
-        {"name": DEPARTMENT_NAME, "minActiveUsers": 1},
+        {"name": DEPARTMENT_NAME, "minActiveUsers": 0},
     )
     _log(f"Created department: {DEPARTMENT_NAME}")
     return created
@@ -169,6 +188,10 @@ def _ensure_collection(client: GadaelClient) -> Dict[str, Any]:
 
 
 def _ensure_right(client: GadaelClient) -> Dict[str, Any]:
+    # require_approval=False: the account leave request auto-approves, so the
+    # consumption / distribution server logic runs immediately on submit. Enabling
+    # approval instead parked the request in a "waiting" state and lost that
+    # coverage (see thesis: the manager-approval path did not pay off).
     existing = _find_exact(client, "/rest/admin/rights", "name", RIGHT_NAME)
     if existing:
         _log(f"Right exists: {RIGHT_NAME}")
@@ -210,6 +233,63 @@ def _ensure_beneficiary(client: GadaelClient, right_id: str, collection_id: str)
         {"right": {"_id": right_id}, "ref": "RightCollection", "document": collection_id},
     )
     _log("Assigned right to collection")
+
+
+def _ensure_right_renewal(client: GadaelClient, right_id: str) -> None:
+    """A right grants nothing until a renewal defines its validity period; without
+    one the account's available_quantity stays 0 and the leave request cannot be
+    saved. Cover a wide window around the run so future-dated requests are valid."""
+    existing = _as_list(client.get("/rest/admin/rightrenewals", {"right": right_id}))
+    if existing:
+        _log("Right renewal exists")
+        return
+    client.post(
+        "/rest/admin/rightrenewals",
+        {
+            "right": {"_id": right_id},
+            "start": f"{RENEWAL_START_YEAR}-01-01T00:00:00.000Z",
+            "finish": f"{RENEWAL_FINISH_YEAR}-12-31T23:59:59.000Z",
+            "quantity": 25,
+        },
+    )
+    _log("Created right renewal period")
+
+
+def _ensure_account_calendar(
+    client: GadaelClient,
+    account_id: str,
+    endpoint: str,
+    calendar_type: str,
+    label: str,
+) -> None:
+    """Assign a calendar of ``calendar_type`` (nonworkingday / workschedule) to the
+    account. Gadael needs both to compute a leave's working periods and deducted
+    days — missing either makes the request POST fail ('no configured non-working
+    days' / 'no working periods between ...')."""
+    try:
+        existing = _as_list(client.get(endpoint, {"account": account_id}))
+        if existing:
+            _log(f"Account {label} calendar already assigned")
+            return
+    except RuntimeError:
+        pass  # some builds 500 on an empty GET; fall through and POST
+    calendars = _as_list(client.get("/rest/admin/calendars"))
+    match = next((c for c in calendars if str(c.get("type") or "") == calendar_type), None)
+    if not match:
+        _log(f"No {calendar_type} calendar available to assign")
+        return
+    cal_id = _ref_id(match)
+    try:
+        client.post(
+            endpoint,
+            {"account": account_id, "calendar": {"_id": cal_id}, "from": START_DATE},
+        )
+        _log(f"Assigned {label} calendar to account: {match.get('name')}")
+    except RuntimeError as exc:
+        if "duplicate key" in str(exc):
+            _log(f"Account {label} calendar already assigned")
+        else:
+            _log(f"Could not assign {label} calendar: {exc}")
 
 
 def _ensure_user(client: GadaelClient, department_id: str) -> Dict[str, Any]:
@@ -275,6 +355,19 @@ def _account_id(user: Dict[str, Any]) -> str:
     return _ref_id(account)
 
 
+def _seed_account_id(client: GadaelClient, user: Dict[str, Any]) -> str:
+    """Resolve the seed user's account-role id robustly. The server-side email
+    filter on /rest/admin/users is unreliable (it can echo the first user), so
+    fall back to listing everyone and matching the email in Python."""
+    account_id = _account_id(user)
+    if account_id:
+        return account_id
+    for candidate in _as_list(client.get("/rest/admin/users")):
+        if str(candidate.get("email") or "") == SEED_USER_EMAIL:
+            return _account_id(candidate)
+    return ""
+
+
 def _ensure_account_collection(client: GadaelClient, user: Dict[str, Any], collection_id: str) -> None:
     account_id = _account_id(user)
     if not account_id:
@@ -316,8 +409,19 @@ def main() -> int:
     collection_id = _require_id(collection, "collection")
     right_id = _require_id(right, "right")
     _ensure_beneficiary(client, right_id, collection_id)
+    _ensure_right_renewal(client, right_id)
     user = _ensure_user(client, department_id)
     _ensure_account_collection(client, user, collection_id)
+    account_id = _seed_account_id(client, user)
+    if account_id:
+        _ensure_account_calendar(
+            client, account_id, "/rest/admin/accountnwdayscalendars", "nonworkingday", "non-working-days"
+        )
+        _ensure_account_calendar(
+            client, account_id, "/rest/admin/accountschedulecalendars", "workschedule", "work-schedule"
+        )
+    else:
+        _log("Could not resolve seed account id; skipped calendar assignments")
     _verify_seed_account_login()
     _log("Gadael domain fixture ready")
     return 0

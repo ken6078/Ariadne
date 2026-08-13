@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -30,12 +31,14 @@ def _free_ram_mb() -> int:
 
 def _default_mem_guard_mb() -> int:
     """Dynamic per-run memory-guard default derived from free RAM, leaving
-    headroom for the OS/desktop. Clamped to a sane [1200, 4000] MB window."""
+    headroom for the OS/desktop. Clamped to a sane [1200, 4096] MB window."""
     avail = _free_ram_mb()
     if avail <= 0:
         return 2200
-    # leave ~2.5 GB headroom for OS + browser + other runs, then clamp
-    return max(1200, min(4000, avail - 2500))
+    # leave ~2 GB headroom for OS + browser + other runs, then clamp. Ceiling
+    # raised to 4096 so freeing RAM (e.g. closing the IDE) lets heavy AUTs like
+    # gadael use up to ~4 GB (soft) before self-trimming.
+    return max(1200, min(4096, avail - 2000))
 
 
 def _process_tree_rss_mb(pid: int) -> int:
@@ -766,6 +769,12 @@ def _apply_cli_profile_modules(
         values["frontier_priority_stall_steps"] = 4
         values["frontier_priority_cooldown_steps"] = 1
         values["enable_role_cycle_exploration"] = profile in {"role-value", "aligned-planning", "online-attention", "online-attention-broad", "online-attention-broad+role", "online-attention-broad+config", "online-attention-broad+auto", "state-transition", "resource-chain"}
+        # Escape hatch: a named profile forces role-cycle on, overriding the
+        # --disable CLI flag. ROLE_CYCLE_DISABLE_OVERRIDE=1 lets an experiment turn
+        # it off (e.g. timeoff, where a stall-triggered switch to the dead-end admin
+        # role costs ~10pp of coverage).
+        if os.environ.get("ROLE_CYCLE_DISABLE_OVERRIDE", "").strip() == "1":
+            values["enable_role_cycle_exploration"] = False
         if values["enable_role_cycle_exploration"]:
             values["role_cycle_mode"] = "stall"
             values["role_cycle_roles"] = "account,admin"
@@ -807,6 +816,13 @@ def _launch_run_spec(
     aut_log = group_dir / f"{run_key}.log"
     log_handle = aut_log.open("w", encoding="utf-8")
     env = dict(spec["env"])
+    # Last-mile hard override for single-factor ablations: AGENT_LAUNCHER_ENV_FORCE holds
+    # space-separated K=V pairs that are forced into the child env right before launch,
+    # winning over ALL profile/parallel_env hard-sets (e.g. family-local, role-cycle).
+    for _kv in str(env.get("AGENT_LAUNCHER_ENV_FORCE", "")).split():
+        if "=" in _kv:
+            _k, _v = _kv.split("=", 1)
+            env[_k] = _v
     run_tag = f"{group_id}_{run_key}"
     env["RUN_TAG"] = run_tag
     env["OUTPUT_DIR"] = str(SCRIPT_DIR / "output_runs" / run_tag)
@@ -1102,7 +1118,19 @@ def _launch_parallel_group(
             )
             common_env["ABLATION_PROFILE"] = run_profile
             common_env["STRATEGY_NAME"] = run_profile
+            # Opt-in single-factor override: env vars named in AGENT_LAUNCHER_ENV_OVERRIDE
+            # keep their explicit os.environ value instead of being reset to the profile's
+            # GUI_PRESET default. Lets an ablation flip one GUI feature flag (e.g.
+            # ENABLE_ONLINE_ATTENTION_AUDIT=0) while everything else stays online-attention.
+            # No effect when the var is unset — default behaviour is unchanged.
+            _env_overrides = {
+                _v.strip()
+                for _v in common_env.get("AGENT_LAUNCHER_ENV_OVERRIDE", "").split(",")
+                if _v.strip()
+            }
             for env_var, value in GUI_PRESETS.get(run_profile, {}).items():
+                if env_var in _env_overrides:
+                    continue
                 if env_var in common_env:
                     common_env[env_var] = "1" if value else "0"
             feature_flags = _feature_flags_for_profile(run_profile)
@@ -1178,6 +1206,13 @@ def _launch_parallel_group(
             )
             aut_env["ABLATION_PROFILE"] = run_profile
             aut_env["STRATEGY_NAME"] = run_profile
+            # Final, unconditional override: any env var named in AGENT_LAUNCHER_ENV_OVERRIDE
+            # keeps its explicit os.environ value, winning over profile presets AND the
+            # profile-module logic in _apply_cli_profile_modules (e.g. role-cycle). This is
+            # the reliable single-factor off-switch for ablations.
+            for _ov in _env_overrides:
+                if _ov in common_env:
+                    aut_env[_ov] = common_env[_ov]
             run_specs.append(
                 _spec_with_run_metadata(
                     _build_run_spec_for_aut(
@@ -3025,7 +3060,10 @@ class ParallelLauncherGUI(tk.Tk):
                 _mem_soft = _default_mem_guard_mb()
             env["ENABLE_MEMORY_GUARD"] = "1"
             env["MEMORY_GUARD_TREE_RSS_MB"] = str(_mem_soft)
-            env["MEMORY_GUARD_HARD_TREE_RSS_MB"] = str(int(_mem_soft * 1.15))
+            # Hard (kill/rebuild) ceiling floored at 4096 MB (4 GB) per user request:
+            # the machine can spare that much, so avoid premature hard-kills that
+            # truncated heavy AUTs (e.g. gadael) mid-exploration.
+            env["MEMORY_GUARD_HARD_TREE_RSS_MB"] = str(max(4096, int(_mem_soft * 1.15)))
             run_specs.append(
                 _spec_with_run_metadata(
                     _build_run_spec_for_aut(

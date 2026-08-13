@@ -150,6 +150,39 @@ def overlay_has_form_fields(page: Any) -> bool:
     return False
 
 
+def _overlay_contains_pending_widget_target(ctx: Any, page: Any) -> bool:
+    """True when a just-materialized widget-continuation TODO's target is visible.
+
+    The panel the agent itself opened (e.g. an "Add a request..." request-type
+    chooser) looks like an overlay, but dismissing it makes the queued
+    continuation click time out — which records a failure and puts the whole
+    route family on actionability cooldown (Gadael absence-edit was blocked for
+    an entire run this way). Recently created, still-queued TODO targets that
+    are visible right now mark the overlay as intentional.
+    """
+    todos = getattr(ctx, "_workflow_widget_todos", None)
+    if not isinstance(todos, list) or not todos:
+        return False
+    current_step = int(getattr(ctx, "_current_step", 0) or 0)
+    for todo in todos[-12:]:
+        if not isinstance(todo, dict):
+            continue
+        if str(todo.get("status") or "") != "queued":
+            continue
+        if current_step - int(todo.get("created_step", -99) or -99) > 3:
+            continue
+        selector = str(todo.get("selector") or "").strip()
+        if not selector:
+            continue
+        try:
+            el = page.query_selector(selector)
+            if el and el.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def dismiss_overlays(ctx: Any, force_dismiss: bool = False) -> int:
     """Detect and dismiss any visible overlays/modals/datepickers.
 
@@ -189,6 +222,12 @@ def dismiss_overlays(ctx: Any, force_dismiss: bool = False) -> int:
         # P36: If modal has form fields, leave it open for the form handler
         if not force_dismiss and overlay_has_form_fields(page):
             _log("Overlay", "Modal contains form fields — leaving open for form handler")
+            break
+
+        # P36b: a panel the agent just opened on purpose (pending continuation
+        # TODO target visible inside it) is not an obstruction — leave it open.
+        if not force_dismiss and _overlay_contains_pending_widget_target(ctx, page):
+            _log("Overlay", "Overlay holds a pending widget-continuation target — leaving open")
             break
 
         # Try close buttons

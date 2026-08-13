@@ -1207,7 +1207,14 @@ def _build_context() -> AgentContext:
         enable_preseed=os.environ.get("ENABLE_PRESEED", "0").strip() in ("1", "true", "yes"),
         enable_self_bootstrap=os.environ.get("ENABLE_SELF_BOOTSTRAP", "1").strip() in ("1", "true", "yes"),
         enable_auth_bootstrap=os.environ.get("ENABLE_AUTH_BOOTSTRAP", "0").strip() in ("1", "true", "yes"),
-        enable_role_cycle_exploration=os.environ.get("ENABLE_ROLE_CYCLE_EXPLORATION", "0").strip() in ("1", "true", "yes"),
+        enable_role_cycle_exploration=(
+            os.environ.get("ENABLE_ROLE_CYCLE_EXPLORATION", "0").strip() in ("1", "true", "yes")
+            # Final-authority off-switch: named profiles force role-cycle on all the
+            # way through the launcher/run_ablation env chain (the --disable CLI flag
+            # is overridden). Honour an explicit disable here where the flag is
+            # actually consumed. Used to stop timeoff's harmful stall-switch to admin.
+            and os.environ.get("ROLE_CYCLE_DISABLE_OVERRIDE", "").strip() != "1"
+        ),
         _role_cycle_roles=[
             value.strip()
             for value in os.environ.get("ROLE_CYCLE_ROLES", "").replace("\n", ",").split(",")
@@ -3865,7 +3872,15 @@ def _maybe_enforce_memory_guard(ctx: AgentContext, step: int, *, elapsed_seconds
             "MemoryGuard",
             f"Memory pressure at step {step}: tree RSS {total_rss_mb:.1f} MB >= {limit_mb} MB; rebuilding browser session",
         )
-        recovered = _recover_browser_session(ctx, "memory_guard", force_rebuild=True)
+        # Land back on the page we were exploring after the rebuild (session survives it),
+        # not the AUT root — removes the re-tread that otherwise burns the step budget.
+        _cur_url = ""
+        try:
+            _pg = getattr(ctx.runtime.browser, "page", None)
+            _cur_url = str(getattr(_pg, "url", "") or "")
+        except Exception:
+            _cur_url = ""
+        recovered = _recover_browser_session(ctx, "memory_guard", force_rebuild=True, prefer_url=_cur_url)
         ctx._memory_guard_rebuilds = rebuilds + 1
         ctx._memory_guard_last_rebuild_step = step
         try:
@@ -4072,11 +4087,87 @@ def _protected_form_auth_collapse_signal(ctx: AgentContext, p: Optional[Percepti
     }
 
 
+def _vault_role_usernames(ctx: AgentContext) -> Dict[str, str]:
+    """Map each vault role -> its username for this AUT (best-effort)."""
+    out: Dict[str, str] = {}
+    vault = getattr(ctx, "vault", None)
+    if vault is None:
+        return out
+    for role in _role_cycle_available_roles(ctx):
+        try:
+            sec = vault.reveal_secret(ctx.aut_name, role)
+        except Exception:
+            sec = None
+        u = str((sec or {}).get("username") or "").strip()
+        if u:
+            out[role] = u
+    return out
+
+
+def _vault_is_multi_user(ctx: AgentContext) -> bool:
+    """True only when the AUT's roles map to >=2 DISTINCT user accounts. The scope re-auth
+    feature is pointless (and risky) on single-user AUTs, so it must self-disable there."""
+    return len({u for u in _vault_role_usernames(ctx).values() if u}) >= 2
+
+
+def _maybe_reauth_for_scope_collapse(ctx: AgentContext, signal: Dict[str, Any]) -> bool:
+    """When a protected page collapses to a login form, the agent re-labels it LOGIN_FORM and
+    the generic login re-auths with the DEFAULT credential — often the wrong user, so the
+    account-scoped page stays protected and collapses again. Instead re-authenticate as the
+    credential whose role matches the collapsed route scope (account page -> account user).
+
+    Toggle: ROLE_SCOPE_REAUTH (default OFF — it is a reactive re-login band-aid; the preferred
+    fix is preventive: cycle roles WITHIN one user so the session never collapses, e.g. gadael
+    ROLE_CYCLE_ROLES=account,manager instead of account,admin). Self-disables unless the AUT is
+    genuinely multi-user (roles -> distinct accounts), per the 'no multi-user, don't enable' rule."""
+    if os.environ.get("ROLE_SCOPE_REAUTH", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    if not _vault_is_multi_user(ctx):
+        return False
+    scope = str(signal.get("route_scope") or "").strip().lower()
+    if scope not in {"account", "admin"}:
+        return False
+    # Don't thrash: at most one scope re-auth per few steps per scope.
+    step = int(getattr(ctx, "_current_step", 0) or 0)
+    last = getattr(ctx, "_scope_reauth_last", {}) or {}
+    if step - int(last.get(scope, -999) or -999) < 4:
+        return False
+    vault = getattr(ctx, "vault", None)
+    if vault is None:
+        return False
+    try:
+        secret = vault.reveal_secret(ctx.aut_name, scope)
+    except Exception:
+        secret = None
+    if not secret or not secret.get("username") or not secret.get("password"):
+        return False
+    try:
+        from strategies.identity import _switch_account
+    except Exception:
+        return False
+    ok = False
+    try:
+        ok = bool(_switch_account(ctx, secret["username"], secret["password"]))
+    except Exception as exc:
+        _log("ScopeReauth", f"re-auth for scope '{scope}' raised: {exc}")
+        ok = False
+    last[scope] = step
+    ctx._scope_reauth_last = last
+    if ok:
+        ctx._current_role = scope
+        _log("ScopeReauth", f"Re-authenticated as '{scope}' user after protected-page collapse at {signal.get('url')}")
+    return ok
+
+
 def _maybe_restore_login_form_for_protected_auth_collapse(ctx: AgentContext, p: Optional[Perception]) -> bool:
     if p is None or getattr(p, "page_type", None) not in (PageType.GENERIC_FORM, PageType.LOGIN_FORM):
         return False
     signal = _protected_form_auth_collapse_signal(ctx, p)
     if not signal:
+        return False
+    # Multi-user AUTs: re-auth as the collapsed scope's own user instead of dropping to a
+    # generic (often wrong-user) login. If that succeeds the page is no longer a login wall.
+    if _maybe_reauth_for_scope_collapse(ctx, signal):
         return False
     changed = getattr(p, "page_type", None) != PageType.LOGIN_FORM
     p.page_type = PageType.LOGIN_FORM
@@ -4272,6 +4363,27 @@ def _should_reject_early_exploration_done(
     if elapsed_s >= min_elapsed_s:
         return False, f"elapsed_ok={elapsed_s:.0f}s/{min_elapsed_s:.0f}s"
 
+    _states0 = len(getattr(getattr(ctx.runtime, "site_map", None), "states", {}) or {})
+    _pages0 = len(getattr(ctx, "_visited_links", set()) or set())
+
+    # --- Budget-floor arm (opt-in via EXPLORE_BUDGET_FLOOR_MINUTES) ---
+    # The rule-based BFS declares DONE the moment its frontier empties. On AUTs
+    # whose reachable surface exceeds a single lucky BFS pass (e.g. list pages
+    # whose rows lead to many detail pages), this ends the run at moderate
+    # coverage while wall-clock budget and LLM-reported unexplored paths remain.
+    # When a floor is configured and the graph is already non-trivial, reject the
+    # DONE and re-open exploration: _recover_from_early_exploration_done clears the
+    # BFS scan cache and re-primes the frontier (incl. LLM logic-sensing nav
+    # suggestions), so each re-open injects genuinely new targets rather than
+    # spinning. Off by default (0) — does not affect other AUTs.
+    floor_min = float(os.environ.get("EXPLORE_BUDGET_FLOOR_MINUTES", "0") or 0)
+    if floor_min > 0.0 and elapsed_s < floor_min * 60.0 and (_states0 >= 10 or _pages0 >= 12):
+        return True, (
+            f"budget_floor elapsed={elapsed_s:.0f}s<{floor_min * 60.0:.0f}s "
+            f"line={line_pct:.2f} branch={branch_pct:.2f} pages={_pages0} states={_states0} "
+            f"attempt={attempts + 1}/{max_attempts}"
+        )
+
     low_coverage = branch_pct < 15.0 or line_pct < 35.0
     if not low_coverage:
         return False, f"coverage_ok=line={line_pct:.2f},branch={branch_pct:.2f}"
@@ -4375,19 +4487,24 @@ def _recover_browser_session(
     reason: str,
     *,
     force_rebuild: bool = False,
+    prefer_url: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Recover the browser to a healthy AUT page.
 
     The lightweight path tries normal navigation first. When the page/context is
     already dead or we keep landing on browser-managed error URLs, we escalate to
     a full browser close/reopen and then navigate again.
+
+    prefer_url: a URL to try FIRST (before aut_url root). Used by the memory-guard rebuild
+    to land back on the page the agent was exploring instead of re-treading from the root —
+    the session survives a rebuild, so this removes the re-exploration disruption.
     """
     browser = ctx.runtime.browser
     ctx._browser_recovery_count += 1
 
     candidates: List[str] = []
     fallback_escape = _choose_escape_target(ctx, ctx._last_good_url or ctx.aut_url)
-    for candidate in (ctx.aut_url, ctx._last_good_url, getattr(ctx, "_sm_last_normal_url", ""), fallback_escape):
+    for candidate in (prefer_url, ctx.aut_url, ctx._last_good_url, getattr(ctx, "_sm_last_normal_url", ""), fallback_escape):
         norm_candidate = _normalize_url(candidate) if candidate else ""
         if norm_candidate and norm_candidate not in candidates:
             candidates.append(norm_candidate)
@@ -4444,21 +4561,36 @@ def _perform_context_refresh(ctx: AgentContext, step: int) -> bool:
     Login is NOT restored on purpose — the auth guard re-logs in next step.
     """
     browser = ctx.runtime.browser
-    reset = getattr(browser, "hard_reset_context", None)
+    # Session-preserving refresh for AUTs whose re-login the generic auth guard can't
+    # reproduce (gadael authenticates via a REST bootstrap): dropping cookies there leaves
+    # the whole run stranded on a login wall (context refresh at step N -> every admin page
+    # after it collapses to LOGIN_FORM). soft_reset_context keeps the same cold-cache /
+    # fresh-render benefit but restores the session cookie. Opt in via
+    # CONTEXT_REFRESH_PRESERVE_SESSION; default on for gadael.
+    _preserve = os.environ.get(
+        "CONTEXT_REFRESH_PRESERVE_SESSION",
+        "1" if str(getattr(ctx, "aut_name", "") or "").strip().lower() == "gadael" else "0",
+    ).strip().lower() in ("1", "true", "yes", "on")
+    reset = getattr(browser, "soft_reset_context" if _preserve else "hard_reset_context", None)
+    if not callable(reset):
+        reset = getattr(browser, "hard_reset_context", None)
+        _preserve = False
     if not callable(reset):
         return False
     try:
         reset()
     except Exception as exc:
-        _log("ContextRefresh", f"hard reset failed at step {step}: {exc}")
+        _log("ContextRefresh", f"reset failed at step {step}: {exc}")
         return False
     ctx._context_refresh_count = int(getattr(ctx, "_context_refresh_count", 0) or 0) + 1
     ctx._writes_since_ctx_refresh = 0
     ctx._diversity_productive_since_refresh = 0
-    # The fresh context dropped the session — allow the login script to run again so the
-    # re-auth after the refresh isn't blocked by the "already attempted" guard.
-    ctx._vault_login_attempted = False
-    ctx._forced_login_attempts = 0
+    if not _preserve:
+        # Session was dropped — allow the login script to run again so the re-auth after the
+        # refresh isn't blocked by the "already attempted" guard. (Preserving keeps the session,
+        # so no re-login is needed and we must NOT re-arm the login machinery.)
+        ctx._vault_login_attempted = False
+        ctx._forced_login_attempts = 0
     # Fresh renders may change every page fingerprint → let replay re-queue them.
     ctx._replay_requeue_hash = {}
     _invalidate_snapshot_driver(ctx)
@@ -4478,8 +4610,8 @@ def _perform_context_refresh(ctx: AgentContext, step: int) -> bool:
         _log("ContextRefresh", f"post-reset navigation failed: {exc}")
     _log(
         "ContextRefresh",
-        f"fresh context #{ctx._context_refresh_count} at step {step} — cookies+cache "
-        f"dropped; auth guard will re-login"
+        f"fresh context #{ctx._context_refresh_count} at step {step} — "
+        + ("cache dropped, session preserved" if _preserve else "cookies+cache dropped; auth guard will re-login")
         + (f", then re-land on {_landing.rsplit('/', 1)[-1]}" if _landing else ""),
     )
     return True
@@ -18072,6 +18204,21 @@ def _get_actionability_route_cooldown(ctx: AgentContext, url: str) -> Optional[D
         return None
     current_step = int(getattr(ctx, "_current_step", 0) or 0)
     if int(entry.get("until_step", -1)) >= current_step:
+        # The family cooldown throttles RE-visits of a low-actionability family;
+        # a frontier URL never navigated to keeps its first chance (a sibling's
+        # widget click failure once blocked gadael's absence-edit for a whole
+        # run). Similarity throttling still guards against sibling flooding.
+        target = _normalize_url(url or "")
+        visited = getattr(ctx, "_visited_links", set()) or set()
+        if target and target not in visited:
+            announced = getattr(ctx, "_actionability_unvisited_bypass_logged", None)
+            if not isinstance(announced, set):
+                ctx._actionability_unvisited_bypass_logged = set()
+                announced = ctx._actionability_unvisited_bypass_logged
+            if target not in announced:
+                announced.add(target)
+                _log("Actionability", f"family cooldown waived for unvisited frontier -> {target}")
+            return None
         return entry
     return None
 
@@ -22426,6 +22573,15 @@ def _try_llm_diagnosis(ctx: AgentContext, p: Perception, state: Dict[str, Any],
     except Exception:
         pass
 
+    # Cross-role context: current role + other vault-credentialed roles, so the
+    # LLM can reason about workflows only another role can advance (approvals).
+    diag_current_role = str(getattr(ctx, "_current_role", "") or "primary")
+    diag_available_roles: List[str] = []
+    if bool(getattr(ctx, "enable_role_cycle_exploration", False)):
+        diag_available_roles = [
+            str(r) for r in (getattr(ctx, "_role_cycle_roles", []) or []) if r
+        ]
+
     plan = llm.diagnose_and_plan(
         page_url=p.url,
         page_title=str(state.get("title", "")),
@@ -22439,6 +22595,8 @@ def _try_llm_diagnosis(ctx: AgentContext, p: Perception, state: Dict[str, Any],
         coverage_branch_pct=coverage_branch_pct,
         unvisited_known_routes=unvisited_known_routes,
         behavioral_gap_summary=behavioral_gap,
+        current_role=diag_current_role,
+        available_roles=diag_available_roles,
     )
     if not plan or not plan.get("actions"):
         return None
@@ -22630,6 +22788,25 @@ def _execute_llm_plan(ctx: AgentContext, plan: Dict[str, Any]) -> Optional[str]:
         try:
             if _should_skip_authenticated_auth_action(ctx, a_type, selector, value, reason):
                 _log("LLM-Diag", "  ↳ action skipped (authenticated_auth_action)")
+                continue
+            if a_type == "switch_role" and value:
+                # Cross-role workflow reasoning: the LLM concluded another
+                # credentialed role must advance the workflow (e.g. a manager
+                # approving a 'Waiting approval' request). Reuse the role-cycle
+                # switch machinery; the guard below keeps it to configured roles.
+                target_role = str(value).strip().lower()
+                configured = {str(r).strip().lower() for r in (getattr(ctx, "_role_cycle_roles", []) or [])}
+                if not bool(getattr(ctx, "enable_role_cycle_exploration", False)) or target_role not in configured:
+                    _log("LLM-Diag", f"  ↳ switch_role skipped (role '{target_role}' not in rotation)")
+                    continue
+                if target_role == str(getattr(ctx, "_current_role", "") or "").strip().lower():
+                    _log("LLM-Diag", "  ↳ switch_role skipped (already that role)")
+                    continue
+                if _system_switch_role_for_exploration(ctx, target_role, reason=f"llm_diagnostic:{reason[:80]}"):
+                    executed += 1
+                    _log("LLM-Diag", f"  ↳ switch_role -> {target_role} OK")
+                else:
+                    _log("LLM-Diag", f"  ↳ switch_role -> {target_role} failed")
                 continue
             if a_type == "navigate" and value:
                 before_state = browser.observe_state()
@@ -24260,6 +24437,44 @@ def _p46_track_step(ctx: AgentContext, p, step: int) -> None:
     cnt = ctx._p46_state_sig_count[sig]
     if cnt >= 2:
         _log("P46-Track", f"Step {step}: state revisited {cnt}x — {sig[:80]}")
+    # Conservative universal hub-loop breaker (all perception paths pass here, unlike
+    # the per-handler stuck-form guards). Re-seeing one identical state signature far
+    # beyond any productive need yields no new coverage by definition — it is a hub
+    # trap (timeoff /calendar re-perceived ~293x, starving breadth). Cool that URL's
+    # family and hand budget back to breadth. Fires only on pathological counts, so
+    # normal revisits are untouched; the agent may return after the cooldown window.
+    cap = int(getattr(ctx, "_P46_REVISIT_COOLDOWN_CAP", 20) or 20)
+    if cnt >= cap and cnt % cap == 0 and norm:
+        try:
+            _set_actionability_route_cooldown(ctx, norm, reason="revisit_loop_breaker", steps=40)
+            _set_similarity_route_cooldown(ctx, norm, reason="revisit_loop_breaker", steps=40)
+            _log("RevisitBreaker", f"{norm} state revisited {cnt}x, no new coverage — cooling down, yielding to breadth")
+        except Exception:
+            pass
+    # Family-level breaker: a hub loop often spreads across sibling sub-pages
+    # (/calendar/, /calendar/teamview/, /calendar/bookleave/ …) so no single state
+    # signature reaches the per-sig cap, yet the family as a whole eats the budget.
+    # Aggregate revisits by the first path segment and cool the whole family once its
+    # pathological (higher) cap is hit.
+    fam_cap = int(getattr(ctx, "_P46_FAMILY_REVISIT_CAP", 45) or 45)
+    try:
+        from urllib.parse import urlparse as _urlparse
+        _path = _urlparse(norm).path if norm else ""
+        _fam = "/" + _path.lstrip("/").split("/", 1)[0] if _path.strip("/") else ""
+    except Exception:
+        _fam = ""
+    if _fam:
+        _fr = getattr(ctx, "_p46_family_revisit", None)
+        if not isinstance(_fr, dict):
+            ctx._p46_family_revisit = {}; _fr = ctx._p46_family_revisit
+        _fr[_fam] = int(_fr.get(_fam, 0) or 0) + 1
+        if _fr[_fam] >= fam_cap and _fr[_fam] % fam_cap == 0:
+            try:
+                _set_actionability_route_cooldown(ctx, norm, reason="revisit_family_breaker", steps=60)
+                _set_similarity_route_cooldown(ctx, norm, reason="revisit_family_breaker", steps=60)
+                _log("RevisitBreaker", f"family {_fam}* worked {_fr[_fam]}x — cooling family, yielding to breadth")
+            except Exception:
+                pass
 
 
 def _form_has_non_search_fillable_fields(p) -> bool:
@@ -24329,10 +24544,23 @@ def _is_stuck_form_followup_state(ctx: AgentContext, p) -> bool:
     )
 
 
+def _stuck_form_url_capped(ctx: AgentContext, p) -> bool:
+    """True once a single form URL has burned its total forced-submit budget across
+    all (shifting) state signatures — the signature-independent circuit breaker for
+    unsatisfiable forms that re-render on every failed submit."""
+    url = _normalize_url(getattr(p, "url", "") or "")
+    if not url:
+        return False
+    cap = int(getattr(ctx, "_STUCK_FORM_URL_ATTEMPT_CAP", 10) or 10)
+    return int(getattr(ctx, "_stuck_form_url_attempts", {}).get(url, 0) or 0) >= cap
+
+
 def _should_force_stuck_form_submit(ctx: AgentContext, p) -> bool:
     if getattr(ctx, "_last_fill_payload", None) is not None:
         return False
     if _protected_form_auth_collapse_signal(ctx, p):
+        return False
+    if _stuck_form_url_capped(ctx, p):
         return False
     sig = _stuck_form_state_signature(ctx, p)
     if not sig:
@@ -24385,6 +24613,18 @@ def _mark_stuck_form_submit_attempt(ctx: AgentContext, p) -> int:
         return 0
     attempts = getattr(ctx, "_stuck_form_submit_attempts", {})
     attempts[sig] = int(attempts.get(sig, 0) or 0) + 1
+    # Per-URL tally too: an unsatisfiable form (e.g. a settings page whose save
+    # needs the current user's password, or LDAP fields with format validation)
+    # re-renders with the error, changing its per-state signature each try — so
+    # per-sig attempts never reach the cap and the agent loops forever. The
+    # URL-level counter accumulates regardless of the shifting signature.
+    url = _normalize_url(getattr(p, "url", "") or "")
+    if url:
+        url_attempts = getattr(ctx, "_stuck_form_url_attempts", None)
+        if not isinstance(url_attempts, dict):
+            ctx._stuck_form_url_attempts = {}
+            url_attempts = ctx._stuck_form_url_attempts
+        url_attempts[url] = int(url_attempts.get(url, 0) or 0) + 1
     return attempts[sig]
 
 
@@ -24393,6 +24633,12 @@ def _stuck_form_submit_exhausted(ctx: AgentContext, p) -> bool:
         return False
     if getattr(ctx, "_last_fill_payload", None) is not None:
         return False
+    # URL-level circuit breaker fires regardless of the shifting per-state signature
+    # or protected-form gating: once a form URL has burned its whole submit budget it
+    # must be abandoned, or the agent loops there for the rest of the run (timeoff's
+    # LDAP settings page ate 819/953 steps this way).
+    if _stuck_form_url_capped(ctx, p):
+        return True
     if _protected_form_auth_collapse_signal(ctx, p):
         return False
     if not _form_has_non_search_fillable_fields(p):
@@ -25532,6 +25778,24 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
                 else:
                     _log("Re-Auth", "Direct login failed — falling through to generic form fill")
 
+        # Per-URL form-work circuit breaker (normal-fill path). A hub page whose
+        # forms yield no new coverage — timeoff /calendar (bookleave/teamview,
+        # roles=[]) or /settings/company/authentication — otherwise gets re-filled
+        # for the whole run (~5 steps/page instead of ~2), starving breadth. Count
+        # every form-work visit here too (the force path already counts); once a URL
+        # exceeds the cap, hand budget back to breadth instead of filling again.
+        _fw_url = _normalize_url(getattr(p, "url", "") or "")
+        if _fw_url:
+            _sua = getattr(ctx, "_stuck_form_url_attempts", None)
+            if not isinstance(_sua, dict):
+                ctx._stuck_form_url_attempts = {}
+                _sua = ctx._stuck_form_url_attempts
+            _sua[_fw_url] = int(_sua.get(_fw_url, 0) or 0) + 1
+            if _stuck_form_url_capped(ctx, p):
+                handoff = _handle_exhausted_stuck_form_handoff(ctx, p, state)
+                if handoff == "CONTINUE":
+                    _log("FormWorkCap", f"{_fw_url} form-worked {_sua[_fw_url]}x without escape — yielding to breadth")
+                    return "CONTINUE"
         ctx._filled_states.add(form_dedup_key)
         ctx._current_stage = "Form Fill"
         result = _handle_generic_form(ctx, p, state)
@@ -26095,6 +26359,10 @@ def run() -> int:
         "CAUSAL_RECOVERY": ctx.causal_recovery_mode,
         "LLM_CLASSIFY": os.environ.get("LLM_CLASSIFY", "0"),
         "LLM_FILL": os.environ.get("LLM_FILL", "0"),
+        # env-read flags surfaced here so single-factor ablations that toggle them
+        # are verifiable post-hoc from the run log (not only via a live /proc probe).
+        "INLINE_EDIT_WIDGET": os.environ.get("INLINE_EDIT_WIDGET", "1"),
+        "RESOURCE_ID_REUSE": os.environ.get("RESOURCE_ID_REUSE", "1"),
         "LLM_DIAGNOSTIC": ctx.enable_llm_diagnostic,
         "SCOPED_DIFF": ctx.enable_scoped_diff,
         "ERROR_SCAN": ctx.enable_error_scan,
@@ -26274,6 +26542,27 @@ def run() -> int:
             try:
                 secret = ctx.vault.reveal_secret(ctx.aut_name, "admin") if getattr(ctx, "vault", None) else None
                 if secret and secret.get("username") and secret.get("password"):
+                    # Domain bootstrap (in-process): a fresh gadael has no leave collection /
+                    # right / renewal / working calendars, so the seed account has no available
+                    # leave quantity and CANNOT POST a leave request — leaving the coverage-rich
+                    # approval workflow code unexecuted (the ~43% ceiling). The launcher pre_cmd
+                    # that normally runs scripts/gadael_domain_bootstrap.py is bypassed on the
+                    # direct agent_launcher path, so run it here. Gated by ENABLE_GADAEL_DOMAIN_BOOTSTRAP.
+                    if os.environ.get("ENABLE_GADAEL_DOMAIN_BOOTSTRAP", "1").strip().lower() in ("1", "true", "yes", "on"):
+                        try:
+                            os.environ["GADAEL_BASE_URL"] = ctx.aut_url.rstrip("/")
+                            os.environ["AUTH_BOOTSTRAP_USERNAME"] = str(secret.get("username") or "")
+                            os.environ["AUTH_BOOTSTRAP_PASSWORD"] = str(secret.get("password") or "")
+                            import importlib.util as _ilu
+                            _gdb_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                     "scripts", "gadael_domain_bootstrap.py")
+                            _spec = _ilu.spec_from_file_location("gadael_domain_bootstrap", _gdb_path)
+                            _gdb = _ilu.module_from_spec(_spec)
+                            _spec.loader.exec_module(_gdb)  # reads env at module load
+                            _drc = _gdb.main()
+                            _log("AuthBootstrap", f"Gadael domain bootstrap completed (rc={_drc})")
+                        except Exception as _dexc:
+                            _log("AuthBootstrap", f"Gadael domain bootstrap failed: {_dexc}")
                     page = getattr(ctx.runtime.browser, "page", None)
                     aut_root = ctx.aut_url.rstrip("/")
                     rest_login_ok = False
@@ -26441,6 +26730,102 @@ def run() -> int:
             perception = ctx.perceptor.perceive(state)
             if getattr(ctx, "_pending_action_attempt", None) and perception.page_type != PageType.ERROR_PAGE:
                 _record_action_success(ctx)
+
+            # Login-page dead-target guard (runs EVERY step). Once a session exists the login
+            # page is a DEAD target: BFS keeps enqueuing /login, the agent re-submits the login
+            # form as if it were a normal form, the app redirects back, and it bounces
+            # /login <-> app for hundreds of steps (timeoff burned 445 steps -> only 65 pages).
+            #
+            # Gated on _session_established (sticky), NOT a landing counter or the flaky
+            # _has_authenticated flag. _session_established is set the FIRST time we observe a
+            # login -> app-page transition (i.e. a real login just succeeded), and it also
+            # captures that app page as the jump target (e.g. /calendar). Then EVERY later
+            # landing on a login page is intercepted BEFORE the form is re-submitted and we
+            # jump to the captured app page. Effect: exactly one legitimate login, then zero
+            # spurious re-logins.
+            #
+            # Cross-AUT safety is by construction: while a session is NOT yet established the
+            # guard never fires, so every AUT's initial login proceeds normally; after login
+            # the guard only fires if the agent RE-LANDS on a login page, which healthy AUTs
+            # never do (gadael/parabank/agilefant re-land 0-3 times and don't loop). So it is
+            # dormant for them and existing RQ1/RQ3 numbers are untouched. The jumps<60
+            # consecutive cap (reset on every app page) lets a genuine mid-run logout fall
+            # through to the real re-login path instead of jumping forever.
+            # _session_established and _app_landing_url are set authoritatively in
+            # login_breakthrough() only on a CONFIRMED login success (not on merely leaving
+            # /login — that mis-fired on login->register). This perception-time guard is the
+            # second line: once a session exists, intercept any re-landing on the login page
+            # before its form is re-submitted and jump to the captured app landing.
+            _lg_url = _normalize_url(str(getattr(perception, "url", "") or ""))
+            _lg_is_login = (getattr(perception, "has_login_form", False)
+                            and ("login" in _lg_url.lower() or "signin" in _lg_url.lower()))
+            if not _lg_is_login:
+                ctx._login_guard_jumps = 0
+            else:
+                _lp_jumps = int(getattr(ctx, "_login_guard_jumps", 0) or 0)
+                if getattr(ctx, "_session_established", False) and _lp_jumps < 60:
+                    try:
+                        _set_actionability_route_cooldown(ctx, _lg_url, reason="login_dead_target", steps=100000)
+                        _set_similarity_route_cooldown(ctx, _lg_url, reason="login_dead_target", steps=100000)
+                    except Exception:
+                        pass
+                    _jump_to = (str(getattr(ctx, "_app_landing_url", "") or "")
+                                or (str(getattr(ctx, "aut_url", "") or "").rstrip("/") + "/"))
+                    if _jump_to and _normalize_url(_jump_to) != _lg_url:
+                        ctx._login_guard_jumps = _lp_jumps + 1
+                        _log("PostAuthLogin",
+                             f"Session established but re-landed on login {_lg_url} "
+                             f"(consec-jump #{ctx._login_guard_jumps}) — dead target, "
+                             f"cooldown + jump to {_jump_to} (no re-submit)")
+                        try:
+                            ctx.runtime.browser.execute(ActionCommand(
+                                goal_id="login_dead_target_skip", action_name="navigate",
+                                params={"url": _jump_to}))
+                        except Exception:
+                            pass
+                        continue
+
+            # Per-URL step-budget guard (runs EVERY step, unlike the per-handler stuck-form
+            # guards or _p46_track_step which early-returns on revisits). Caps total steps
+            # spent on one URL so the agent cannot fixate on a single form — timeoff filled
+            # /users/edit/2 23x and looped /calendar bookleave / LDAP settings, reaching
+            # only ~8 /users routes vs ~21 historically. On exceed, cool the URL and jump to
+            # its family-root list page (/users/edit/2 -> /users) so sibling records get
+            # discovered. A list page costs few steps here (each click navigates away), so
+            # only genuine per-URL fixation trips the cap.
+            _budget_url = _normalize_url(str(getattr(perception, "url", "") or ""))
+            _aut_root = str(getattr(ctx, "aut_url", "") or "").rstrip("/")
+            if _budget_url and _budget_url != _normalize_url(_aut_root) and not getattr(perception, "has_login_form", False):
+                _usc = getattr(ctx, "_url_step_budget_count", None)
+                if not isinstance(_usc, dict):
+                    ctx._url_step_budget_count = {}
+                    _usc = ctx._url_step_budget_count
+                _usc[_budget_url] = int(_usc.get(_budget_url, 0) or 0) + 1
+                _budget = int(getattr(ctx, "_URL_STEP_BUDGET", 20) or 20)
+                if _usc[_budget_url] >= _budget and _usc[_budget_url] % _budget == 0:
+                    try:
+                        _set_actionability_route_cooldown(ctx, _budget_url, reason="url_step_budget", steps=100)
+                        _set_similarity_route_cooldown(ctx, _budget_url, reason="url_step_budget", steps=100)
+                    except Exception:
+                        pass
+                    try:
+                        _pp = urlparse(_budget_url).path.strip("/")
+                        _fam_root = _aut_root + "/" + _pp.split("/")[0] + "/" if _pp else _aut_root + "/"
+                    except Exception:
+                        _fam_root = _aut_root + "/"
+                    # If the capped URL IS its own family root (e.g. /calendar), jumping
+                    # to the family root lands right back on it — escape to the AUT root
+                    # instead so the agent actually leaves this attractor.
+                    if _normalize_url(_fam_root) == _budget_url:
+                        _fam_root = _aut_root + "/"
+                    _log("URLBudget", f"{_budget_url} used {_usc[_budget_url]} steps — cooling down, jumping to {_fam_root} for breadth")
+                    try:
+                        ctx.runtime.browser.execute(ActionCommand(
+                            goal_id="url_step_budget_jump", action_name="navigate",
+                            params={"url": _fam_root}))
+                    except Exception:
+                        pass
+                    continue
 
             # Post-login landing capture + re-land after refresh.
             _p_url = _normalize_url(str(getattr(perception, "url", "") or ""))
@@ -26949,6 +27334,7 @@ def run() -> int:
                     and not ctx._vault_login_attempted
                     and ctx.enable_vault_credentials
                     and not _in_register_window(ctx)
+                    and not getattr(ctx, "_session_established", False)
                     and _check_webgraph_loop(ctx)):
                 _log("WebgraphLoop", "Agent stuck in URL loop — attempting P50 generic login first")
                 # P50: Try generic login breakthrough before vault fallback
@@ -27288,7 +27674,8 @@ def run() -> int:
                     try:
                         _p50_page_type = perception.page_type.value if hasattr(perception.page_type, 'value') else str(perception.page_type)
                         ctx._p50_login_pressure.record_step(perception.url, _p50_page_type, step)
-                        if ctx._p50_login_pressure.should_force_login() and not _in_register_window(ctx):
+                        if (ctx._p50_login_pressure.should_force_login() and not _in_register_window(ctx)
+                                and not getattr(ctx, "_session_established", False)):
                             _log("P50-Pressure", f"Login pressure triggered at step {step}")
                             from strategies.blackbox_login import login_breakthrough
                             _p50_result = login_breakthrough(ctx, perception, step)
