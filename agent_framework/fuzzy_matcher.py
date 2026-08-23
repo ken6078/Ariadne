@@ -18,6 +18,14 @@ class FuzzyMatcher:
         "SUBMIT": ("submit", "login", "sign in", "sign-in", "continue", "send",
                    "confirm", "ok", "save", "agree", "accept", "done", "next", "complete",
                    "發表", "提交", "確認", "送出", "確定", "同意", "登入", "儲存"),
+        # Controls that produce a file or a rendered report rather than saving a
+        # record. Scored separately from SUBMIT because they share none of its
+        # vocabulary and are frequently anchors — under SUBMIT an export link
+        # collects the -2 link penalty, matches no hint, and can never clear the
+        # score>0 bar, so best_match returns None however good the candidate is.
+        "EXPORT": ("export", "download", "generate", "report", "timesheet",
+                   "excel", "csv", "xls", "pdf", "backup",
+                   "匯出", "下載", "報表", "產生"),
     }
 
     def best_match(self, candidates: List[Dict[str, str]], semantic_targets: Sequence[str]) -> MatchResult | None:

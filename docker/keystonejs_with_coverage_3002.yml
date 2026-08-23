@@ -1,0 +1,25 @@
+services:
+  keystonejs_with_coverage_3002:
+    image: ntutselab/keystonejs_with_coverage
+    depends_on:
+      keystonejs_mongo:
+        condition: service_healthy
+    network_mode: "service:keystonejs_mongo"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "-S", "-O", "/dev/null", "http://localhost:3000/keystone/signin"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 280s
+  keystonejs_mongo:
+    image: ntutselab/mongo
+    tmpfs:
+      - /data/db
+    ports:
+      - "3002:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'db.runCommand(\"{ ping: 1 }\").ok' | mongo localhost:27017/test --quiet"]
+      interval: 2s
+      timeout: 1s
+      retries: 25
+      start_period: 10s

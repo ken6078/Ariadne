@@ -234,10 +234,16 @@ class TestContainerBoundSubmit(unittest.TestCase):
             "id": "sub1", "type": "submit"
         }.get(attr, "")
         mock_btn.text_content.return_value = "Submit"
+        mock_btn.inner_text.return_value = "Submit"
 
         mock_container = MagicMock()
-        # First button selector "button[type='submit']" matches
-        mock_container.query_selector.return_value = mock_btn
+        # The submit paths enumerate a form's actions rather than taking the first
+        # match, so that a form offering several of them exercises all of them
+        # across visits (see tests/test_form_action_rotation.py). Only the first
+        # selector matches here, giving the single-action case.
+        mock_container.query_selector_all.side_effect = lambda sel: (
+            [mock_btn] if sel == "button[type='submit']" else []
+        )
 
         ctx.runtime.browser.page.query_selector.return_value = mock_container
         ctx.runtime.browser.page.wait_for_load_state = MagicMock()

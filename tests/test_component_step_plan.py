@@ -1260,22 +1260,27 @@ def test_auth_bootstrap_skipped_when_register_window_configured(monkeypatch):
     assert _m._register_window_configured() is False
 
 
-def test_role_cycle_generalized_beyond_gadael(monkeypatch):
-    """Role cycling was hardcoded gadael-only (both stall + admin_first trigger gates),
-    so parabank/agilefant never switched roles regardless of ROLE_CYCLE_MAX_SWITCHES.
-    ROLE_CYCLE_GENERAL=1 opens it to any AUT; gadael stays allowed unconditionally."""
+def test_role_cycle_allowed_for_every_aut(monkeypatch):
+    """Role cycling must not depend on which application is under test.
+
+    It was gadael-only (with ROLE_CYCLE_GENERAL=1 as the opt-in for anything
+    else) purely because gadael was wired up first — the switch itself is
+    generic and self-gates on the credential vault actually holding another
+    role, so a name test only denied every other AUT a strong refresh.
+    """
     import main as _m
+
     def _ctx(aut):
         return SimpleNamespace(aut_name=aut)
-    # gadael: always allowed
+
     monkeypatch.delenv("ROLE_CYCLE_GENERAL", raising=False)
-    assert _m._role_cycle_aut_allowed(_ctx("gadael")) is True
-    # parabank: blocked by default (historical behavior preserved)
-    assert _m._role_cycle_aut_allowed(_ctx("parabank")) is False
-    # parabank with the flag: allowed
-    monkeypatch.setenv("ROLE_CYCLE_GENERAL", "1")
-    assert _m._role_cycle_aut_allowed(_ctx("parabank")) is True
-    assert _m._role_cycle_aut_allowed(_ctx("agilefant")) is True
+    for aut in ("gadael", "parabank", "agilefant", "some-unseen-app", ""):
+        assert _m._role_cycle_aut_allowed(_ctx(aut)) is True, aut
+
+    # Still switchable off, and off for everyone equally.
+    monkeypatch.setenv("ROLE_CYCLE_GENERAL", "0")
+    for aut in ("gadael", "parabank"):
+        assert _m._role_cycle_aut_allowed(_ctx(aut)) is False, aut
 
 
 def test_three_online_attention_variants_distinct():

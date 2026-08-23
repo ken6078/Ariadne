@@ -1,0 +1,12 @@
+services:
+  petclinic_with_coverage_8080:
+    image: petclinic-with-coverage
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s

@@ -36,7 +36,20 @@ FORCE_DOCKER_CACHE_PRUNE="${FORCE_DOCKER_CACHE_PRUNE:-0}"
 DOCKER_AUT_SWITCH_STATE_FILE="${DOCKER_AUT_SWITCH_STATE_FILE:-${script_dir}/.last_started_aut}"
 DEMO_USER="${AUT_DEMO_USERNAME:-}"
 DEMO_PASS="${AUT_DEMO_PASSWORD:-}"
-PYTHON_BIN="${PYTHON_BIN:-/home/maple/ana/bin/python}"
+# Interpreter resolution: explicit PYTHON_BIN → AIGUIDE_PYTHON → project .venv
+# → this machine's conda env → whatever python3 is on PATH.  Must point at an
+# interpreter with playwright installed; ./setup_env.sh guarantees one.
+if [ -z "${PYTHON_BIN:-}" ]; then
+  if [ -n "${AIGUIDE_PYTHON:-}" ] && [ -x "${AIGUIDE_PYTHON}" ]; then
+    PYTHON_BIN="${AIGUIDE_PYTHON}"
+  elif [ -x "${script_dir}/.venv/bin/python" ]; then
+    PYTHON_BIN="${script_dir}/.venv/bin/python"
+  elif [ -x "/home/maple/ana/bin/python" ]; then
+    PYTHON_BIN="/home/maple/ana/bin/python"
+  else
+    PYTHON_BIN="$(command -v python3 || echo python3)"
+  fi
+fi
 MAX_STEPS="${MAX_STEPS:-1000}"
 
 if [ -z "${AUT_HEALTHCHECK_URL}" ]; then

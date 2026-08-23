@@ -16,9 +16,15 @@ knowledge_base/
 # Environment
 .env
 *.pid
+.venv/
+venv/
 
-# Docker
-docker/
+# Docker — the compose files and coverage adapters under docker/ are source and
+# must ship (without them no AUT can be started). Only the built artifacts are
+# excluded: prebuilt jars, compiled classes, caches.
+docker/**/__pycache__/
+docker/petclinic/*.jar
+docker/petclinic/classes/
 
 # AUT container images/fixtures (large binaries, not source)
 AUTZIPS/

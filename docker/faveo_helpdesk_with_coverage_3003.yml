@@ -1,0 +1,38 @@
+services:
+  faveo_helpdesk_with_coverage_3003:
+    build:
+      context: ./faveo
+      dockerfile: Dockerfile
+    image: faveo-with-coverage
+    ports:
+      - "3003:80"
+      - "3006:8081"   # Coverage adapter (Istanbul-compatible API)
+    depends_on:
+      faveo_mysql:
+        condition: service_healthy
+    environment:
+      - DB_HOST=faveo_mysql
+      - DB_DATABASE=faveo
+      - DB_USERNAME=root
+      - DB_PASSWORD=secret
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://localhost:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+  faveo_mysql:
+    image: mysql:5.7
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: faveo
+    volumes:
+      - ./faveo_init.sql:/docker-entrypoint-initdb.d/faveo_init.sql:ro
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s

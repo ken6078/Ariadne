@@ -1,0 +1,58 @@
+FROM python:3.11-slim
+
+# 安裝 Playwright 依賴
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    wget \
+    gnupg2 \
+    ca-certificates \
+    libglib2.0-0 \
+    libxext6 \
+    libx11-6 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libpango1.0-0 \
+    fonts-liberation \
+    libasound2 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdbus-1-3 \
+    libdrm2 \
+    libgbm1 \
+    libgtk-3-0 \
+    libxcomposite1 \
+    libxcursor1 \
+    libxkbcommon0 \
+    libxss1 \
+    libxtst6 \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# 設定工作目錄
+WORKDIR /src
+
+# 複製需求檔案
+COPY requirements.txt .
+
+# 安裝 Python 依賴
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 安裝 Playwright 瀏覽器
+RUN playwright install chromium
+
+# 複製應用程式
+COPY . .
+
+# 設定環境變數
+ENV PYTHONUNBUFFERED=1
+ENV PLAYWRIGHT_HEADLESS=1
+ENV PLAYWRIGHT_TIMEOUT_MS=5000
+
+# 健康檢查
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import sys; sys.exit(0)" || exit 1
+
+# 預設命令
+CMD ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]

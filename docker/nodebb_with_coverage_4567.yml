@@ -1,0 +1,31 @@
+services:
+  nodebb_with_coverage_4567:
+    build:
+      context: .
+      dockerfile: nodebb/Dockerfile
+    image: nodebb-with-coverage-fixed
+    ports:
+      - "4567:4567"
+    links:
+      - mongodb_1
+    environment:
+      - MONGO_HOST=mongodb_1
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4567"]
+      interval: 2s
+      timeout: 1s
+      retries: 25
+      start_period: 160s
+    depends_on:
+      mongodb_1:
+        condition: service_healthy
+  mongodb_1:
+    image: ntutselab/mongo
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'db.runCommand(\"{ ping: 1 }\").ok' | mongo localhost:27017/test --quiet"]
+      interval: 2s
+      timeout: 1s
+      retries: 25
+      start_period: 10s

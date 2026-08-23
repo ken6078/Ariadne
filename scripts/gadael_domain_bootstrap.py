@@ -187,13 +187,59 @@ def _ensure_collection(client: GadaelClient) -> Dict[str, Any]:
     return created
 
 
+def _resolve_type_id(client: GadaelClient) -> str:
+    """Resolve the leave TYPE the seeded right belongs to.
+
+    A right without a type is silently unusable: the account absence wizard
+    groups rights by type (services/absence-edit.js `getNextButtonJob`):
+
+        var type = ar[i].type;
+        if (undefined === typesIndex[type._id]) { ... }
+
+    so an undefined type throws "Cannot read properties of undefined (reading
+    '_id')" on the accountRights promise. The rights table then renders zero
+    rows, `distribution.completed` stays false, Save stays ng-disabled and the
+    request can never be POSTed -- by the agent OR by a human. Every built-in
+    Gadael right carries a type; ours must too.
+    """
+    preferred = str(os.environ.get("GADAEL_BOOTSTRAP_TYPE", "") or "").strip()
+    types = _as_list(client.get("/rest/admin/types"))
+    if not types:
+        raise RuntimeError("Gadael exposes no leave types; cannot type the seeded right")
+    by_name = {str(t.get("name") or "").strip().lower(): t for t in types}
+    for candidate in (preferred, "paid annual leave", "annual leave", "rtt"):
+        hit = by_name.get(candidate.strip().lower()) if candidate else None
+        if hit and hit.get("_id"):
+            _log(f"Using leave type: {hit.get('name')}")
+            return str(hit["_id"])
+    # Fall back to whatever the built-in "Paid annual leave" right already uses,
+    # then to the first type Gadael ships.
+    for right in _as_list(client.get("/rest/admin/rights")):
+        ref = _ref_id(right.get("type"))
+        if ref:
+            _log(f"Reusing leave type from right: {right.get('name')}")
+            return ref
+    first = types[0]
+    _log(f"Falling back to leave type: {first.get('name')}")
+    return str(first["_id"])
+
+
 def _ensure_right(client: GadaelClient) -> Dict[str, Any]:
     # require_approval=False: the account leave request auto-approves, so the
     # consumption / distribution server logic runs immediately on submit. Enabling
     # approval instead parked the request in a "waiting" state and lost that
     # coverage (see thesis: the manager-approval path did not pay off).
+    type_id = _resolve_type_id(client)
     existing = _find_exact(client, "/rest/admin/rights", "name", RIGHT_NAME)
     if existing:
+        # Repair rights seeded before the type was set, so re-runs against an
+        # existing volume converge instead of staying permanently unusable.
+        if not _ref_id(existing.get("type")):
+            payload = {k: v for k, v in existing.items() if k not in {"__v", "renewals", "errors"}}
+            payload["type"] = {"_id": type_id}
+            client.put(f"/rest/admin/rights/{existing['_id']}", payload)
+            _log(f"Repaired missing type on right: {RIGHT_NAME}")
+            return _find_exact(client, "/rest/admin/rights", "name", RIGHT_NAME) or existing
         _log(f"Right exists: {RIGHT_NAME}")
         return existing
     created = client.post(
@@ -209,6 +255,7 @@ def _ensure_right(client: GadaelClient) -> Dict[str, Any]:
             "rules": [],
             "addMonthly": {"quantity": None},
             "consumption": "businessDays",
+            "type": {"_id": type_id},
         },
     )
     _log(f"Created right: {RIGHT_NAME}")

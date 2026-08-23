@@ -1,0 +1,53 @@
+# Candidate TEMAC/WebRLED AUT compose.
+# This builds 4gaBoards from source, instruments the browser bundle at build
+# time, and exposes a fixed-denominator server endpoint that also merges browser
+# coverage uploads into the same Istanbul-shaped /coverage/object payload.
+services:
+  db:
+    container_name: agentoccam-4gaboards-db-3200
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks:
+      - boards-network
+    tmpfs:
+      - /var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: 4gaBoards
+      POSTGRES_PASSWORD: notpassword
+      POSTGRES_INITDB_ARGS: "-A scram-sha-256"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d 4gaBoards"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    container_name: agentoccam-4gaboards-candidate-3200
+    build:
+      context: ../..
+      dockerfile: docker/4gaboards/Dockerfile
+    image: agentoccam/4gaboards:3.1.9-coverage
+    restart: unless-stopped
+    networks:
+      - boards-network
+    ports:
+      - "3200:1337"
+      - "3205:6969"
+    environment:
+      BASE_URL: http://localhost:3200
+      SECRET_KEY: agentoccam-local-temac-candidate-secret
+      DATABASE_URL: postgresql://postgres:notpassword@db/4gaBoards
+      NODE_ENV: production
+      SOURCE_COVERAGE_PORT: "6969"
+      SOURCE_COVERAGE_INCLUDE: "app.js,api/,config/,db/,utils/,get-config.js"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:1337 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+networks:
+  boards-network:

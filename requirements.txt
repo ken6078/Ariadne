@@ -1,0 +1,26 @@
+# AIGuide standalone — core runtime dependencies.
+#
+# Install:  ./setup_env.sh          (recommended — also fetches the browser)
+# Or:       pip install -r requirements.txt && playwright install chromium --with-deps
+#
+# Lower bounds are the oldest versions verified on this project; newer is fine.
+
+# Browser automation — the agent drives the AUT through Playwright/Chromium.
+playwright>=1.44
+
+# LLM backend (default provider; LLM_PROVIDER=openai).
+openai>=1.30
+
+# DOM simplification for the semantic viewport.
+beautifulsoup4>=4.12
+lxml>=5.0
+
+# Process supervision in the launcher / parallel runners.
+psutil>=5.9
+
+# Run artifacts: coverage-over-time chart and site-map graph PNGs written to logs/.
+matplotlib>=3.8
+networkx>=3.2
+
+# Icons in the Tkinter launcher GUI (import is guarded, but the GUI degrades without it).
+pillow>=10.0

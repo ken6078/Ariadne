@@ -1,8 +1,10 @@
 """Tests for BFS exploration and targeted planning LLM agents."""
 
+import os
 import time
 import unittest
 from collections import deque
+from unittest import mock
 from unittest.mock import MagicMock, patch, PropertyMock
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -932,7 +934,10 @@ class TestBFSExploration(unittest.TestCase):
         self.assertEqual(derive["source_counts"]["gadael_role_seed"], 5)
         self.assertIn("http://localhost:3201#/admin/requests", derive["selected"])
 
+    @mock.patch.dict(os.environ, {"ENABLE_AUT_SPECIFIC_RECIPES": "1"})
     def test_gadael_admin_user_guard_escapes_broken_users_endpoint(self):
+        # Application-named guards are off by default (see
+        # main._aut_specific_behavior_enabled); this pins the opt-in path.
         from main import _maybe_escape_gadael_admin_user_crud
 
         ctx = _MinimalCtx()
@@ -3129,7 +3134,9 @@ class TestBFSExploration(unittest.TestCase):
         self.assertTrue(candidates[0]["chain_priority"])
         self.assertEqual(ctx._workflow_widget_todos[2]["status"], "expired")
 
+    @mock.patch.dict(os.environ, {"ENABLE_AUT_SPECIFIC_RECIPES": "1"})
     def test_agilefant_chain_focus_guard_reenters_profitable_chain_from_admin_hub(self):
+        # Application-named guards are off by default; this pins the opt-in path.
         from main import _maybe_enforce_agilefant_workflow_chain_focus
 
         ctx = _MinimalCtx()

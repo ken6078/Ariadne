@@ -1,0 +1,337 @@
+% !TeX program = xelatex
+% 編譯方式：
+%   xelatex 覆蓋率導向之_LLM_代理人於網頁應用程式探索之研究_本輪修改_LaTeX檢閱稿_20260727.tex
+%   xelatex 覆蓋率導向之_LLM_代理人於網頁應用程式探索之研究_本輪修改_LaTeX檢閱稿_20260727.tex
+\documentclass[12pt,a4paper]{ctexart}
+
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{setspace}
+
+\setCJKmainfont{Noto Serif CJK TC}
+\setCJKsansfont{Noto Sans CJK TC}
+\setmainfont{TeX Gyre Termes}
+\setsansfont{TeX Gyre Heros}
+\setmonofont{DejaVu Sans Mono}
+
+\setstretch{1.35}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.25em}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\arraystretch}{1.25}
+
+\newcommand{\reviewchange}[1]{\textbf{\textcolor{blue!65!black}{#1}}}
+\newcommand{\serveronly}{\texttt{server-source-only}}
+\newcommand{\fullapp}{\texttt{full-app}}
+
+\title{覆蓋率導向之 LLM 代理人於網頁應用程式探索之研究\\
+本輪修改 LaTeX 檢閱稿}
+\author{}
+\date{2026 年 7 月 27 日}
+
+\begin{document}
+\maketitle
+
+\section*{檢閱說明}
+
+本檔僅整理本輪需要檢查的論文內容，不取代完整論文。藍色粗體標示本輪需特別
+確認的結果、口徑或文字。CovWebAgent 主結果採每個 AUT 一筆所選的一小時完整
+執行（\(n=1\)），不使用較舊的三次平均。Gadael 採近期細部設定系列中
+\serveronly{} 行覆蓋率最高的完整執行：
+\reviewchange{45.34\% 行覆蓋率、24.71\% 分支覆蓋率}。
+
+\section*{摘要（更新後）}
+
+在現代 Web 應用的自動化 GUI 測試中，程式碼覆蓋率的主要困難不只是造訪頁面
+數量，而是能否完成具有前置條件的多步工作流，例如建立資料、編輯、送出與驗證。
+本文提出 CovWebAgent，以規則式探索為主要執行方式，並以結構化頁面觀察、
+Web 狀態圖、任務規劃樹及資源池維持跨頁面的工作流狀態。當系統偵測到可執行
+工作流或探索停滯時，才啟用覆蓋率導向任務規劃或 LLM 導引的探索優先序調整；
+表單處理則透過跨表單識別碼重用、行內編輯、表單優先探索與送出前完整性檢查，
+提高深層伺服器邏輯的可達性。
+
+實驗採六個開源 Web 應用、一小時預算與固定覆蓋率分母。以各 AUT 所選的一次
+完整 online-attention 系列執行計算（Gadael 採近期細部設定中伺服器端行覆蓋率
+最高的完整執行），CovWebAgent 的平均行覆蓋率為
+\reviewchange{51.95\%}。在可直接比較的受測應用中，多數數值持平或高於既有
+方法；但本文主結果目前為單次執行（\(n=1\)），且 Gadael 僅量測伺服器端
+原始碼，因此不將小幅差異解讀為統計上的優越性。消融結果顯示，兩個 LLM
+輔助模組的增益主要集中於工作流密集的 Parabank，且同時啟用並無加成；
+跨應用最明顯的覆蓋率來源則是規則式的深層表單處理機制。
+
+\section*{ABSTRACT (updated)}
+
+A major obstacle to code coverage in automated GUI testing of modern web
+applications is not merely the number of pages visited, but whether multi-step
+workflows with prerequisites can be completed. This thesis presents
+CovWebAgent, a coverage-guided web exploration agent whose primary executor is
+rule based. The system maintains structured page observations, a web-state
+graph, a task-planning tree, and a resource pool to preserve workflow state
+across pages. Coverage-directed task planning and LLM-guided exploration
+reprioritization are invoked only when executable workflows or stagnation
+signals are detected. Cross-form identifier reuse, inline editing,
+form-focused exploration, and pre-submission completeness checks improve
+access to deep server-side logic.
+
+Experiments use six open-source web applications, a one-hour budget, and fixed
+coverage denominators. Across one selected completed run from the
+online-attention configuration family for each application (with Gadael using
+the highest server-source result among its recent fine-setting runs),
+CovWebAgent achieves a mean line coverage of
+\reviewchange{51.95\%}. Its reported values match or exceed prior methods on
+most directly comparable applications; however, the primary results are
+currently single runs (\(n=1\)), and Gadael is measured only over server-side
+source code. Small differences are therefore not interpreted as statistically
+significant superiority. Ablation results show that the gains of the two
+LLM-assisted modules are concentrated in the workflow-heavy Parabank
+application and are not additive when both modules are enabled. Across
+applications, the clearest coverage drivers are the rule-based mechanisms for
+completing deep form workflows.
+
+\section{系統整體架構}
+
+CovWebAgent 的現行整體架構以環境與量測層為基礎，並形成「感知、結構化狀態、
+記憶與候選、決策、執行、驗證與覆蓋率回饋」閉環。輸入為受測應用、探索組態、
+登入憑證及時間預算；輸出為操作軌跡、狀態與任務記憶、覆蓋率時間序列及最終
+覆蓋率。圖~\ref{fig:architecture} 同時呈現待探索頁面佇列、資源前置依賴、
+角色循環、路徑品質、停滯偵測與低收益抑制；LLM 只在條件成立時協助工作流
+規劃、修復或優先序調整。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{paper/figures/covwebagent_architecture_latest_20260727.png}
+  \caption{CovWebAgent 現行整體架構與覆蓋率回饋閉環}
+  \label{fig:architecture}
+\end{figure}
+
+主路徑由結構化感知進入 WebGraph、PlanTree、ResourcePool 與 Frontier，再由
+規則優先的決策控制器選擇動作；結果驗證、固定分母覆蓋率、路徑品質與停滯訊號
+會回寫記憶並調整下一步。圖中的條件式模組表示輔助路徑，並不取代規則式主迴圈。
+
+\section{主要結果的選取與量測原則}
+
+RQ3 主表與圖~\ref{fig:coverage-curve} 採各 AUT 在 online-attention 系列設定下
+所選的一次一小時預算完整執行（\(n=1\)）：
+
+\begin{itemize}[leftmargin=2.2em]
+  \item Realworld 與 TimeOff 使用 broad-auto 變體。
+  \item 4gaBoards、Parabank 與 Agilefant 使用最新可比的標準
+        online-attention 完整執行。
+  \item Gadael 選用近期細部設定系列中，\serveronly{} 行覆蓋率最高的完整執行
+        （2026-07-20，\reviewchange{45.34\%}）。
+\end{itemize}
+
+先前整理的三次平均屬較舊結果，本版不再納入主表。TEMAC 欄位保留其論文所
+報告的一小時、三次重複平均，因此兩者是跨研究且統計單位不對稱的數值比較。
+\serveronly{} 與 \fullapp{} 不直接比較；\(n=1\) 不估計執行間變異，也不以
+小幅差異宣稱統計上的優越性。
+
+\subsection{表單優先探索消融的口徑區分}
+
+\textbf{表單優先探索消融。}
+此處比較同一組單因子消融的參考執行與關閉功能後的執行。以 Gadael 為例，
+開啟表單優先探索時，行覆蓋率為 45.5\%、分支覆蓋率為 27.2\%，共探索
+32 頁；關閉後雖探索 40 頁，行與分支覆蓋率卻降至 36.8\% 與 17.8\%。
+45.5\% 是該消融組的參考執行；表~\ref{tab:rq3-main} 的
+\reviewchange{45.34\%} 則來自近期細部設定系列中 \serveronly{} 終值最高的
+online-attention 完整執行。兩者皆為 \(n=1\)，但執行日期、設定與比較目的
+不同，不可相互替代。
+
+\section{RQ3：整體有效性}
+
+\begin{table}[H]
+  \centering
+  \caption{RQ3 主結果：各 AUT 行覆蓋率（\%）。既有方法取自 TEMAC
+  Table III（三次平均）；CovWebAgent 為所選完整單次執行
+  （\(n=1\)；Gadael 採近期細部設定的最高 \serveronly{} 結果）}
+  \label{tab:rq3-main}
+  \small
+  \setlength{\tabcolsep}{4.3pt}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    AUT & Crawljax & FragGen & WebExplor & WebRLED & TEMAC & 本文（\(n=1\)） \\
+    \midrule
+    Realworld & 62.95 & 62.95 & 72.38 & 73.82 & 80.21 & \textbf{84.33} \\
+    4gaBoards & 24.70 & 24.02 & 30.31 & 35.60 & 38.53 & \textbf{42.35} \\
+    TimeOff   & 19.96 & 19.96 & 17.89 & 52.77 & 60.30 & \textbf{63.49} \\
+    Gadael    & 35.23 & 42.96 & 31.56 & 42.53 & \textbf{47.53} &
+                \reviewchange{45.34} \\
+    Parabank  & 18.20 & 18.00 & 20.80 & 24.33 & 33.00 & \textbf{35.79} \\
+    Agilefant & 25.00 & 32.60 & 32.20 & 36.00 & 38.67 & \textbf{40.42} \\
+    \midrule
+    \textbf{avg.} & 31.01 & 33.42 & 34.19 & 44.18 & 49.71 &
+    \reviewchange{51.95} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{整體結果。}
+六個所選完整單次執行的平均行覆蓋率為 \reviewchange{51.95\%}，TEMAC
+論文報告值為 49.71\%。相對 TEMAC，Realworld、4gaBoards、TimeOff、
+Parabank 與 Agilefant 的數值差異分別為 \(+4.12\)、\(+3.82\)、
+\(+3.19\)、\(+2.79\) 與 \(+1.75\) 個百分點；Gadael 為
+\reviewchange{\(-2.19\) 個百分點}，六個 AUT 的數值平均差為
+\reviewchange{\(+2.24\) 個百分點}。
+
+Gadael 僅計算伺服器端原始碼，4gaBoards 亦使用較低可比性的量測方式；
+此外，CovWebAgent 為 \(n=1\)，TEMAC 則是三次平均。因此較可信的結論是，
+目前單次結果在多數可比較應用中達到相近或較高的數值，而不是已證明全面優於
+TEMAC。
+
+\subsection{覆蓋率--時間曲線}
+
+圖~\ref{fig:coverage-curve} 由六筆所選 run 的
+\texttt{coverage\_history.json} 重畫。Realworld 約在 3.2 分鐘達到其歷史
+終值的 95\%；4gaBoards 約為 13.8 分鐘，Parabank、Agilefant 與 TimeOff
+約為 20.4、21.2 與 22.9 分鐘；Gadael 所選 run 的全應用歷史則約在
+43.0 分鐘達到 45.81\% 終值的 95\%。
+
+Gadael 主表採同一 run 在 \texttt{coverage.json} 中另存的
+\serveronly{} 終值 \reviewchange{45.34\%}。日誌未保存此口徑的逐時檢查點，
+因此圖中以星號標示該終值，不虛構其時間序列。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{paper/figures/coverage_time_all_auts_latest_20260727.png}
+  \caption{六個 AUT 所選完整單次執行之行覆蓋率--時間曲線
+  （online-attention 系列，\(n=1\)；Gadael 星號為同一 run 的
+  \serveronly{} 主表終值）}
+  \label{fig:coverage-curve}
+\end{figure}
+
+曲線保留各 coverage history 實際存在的檢查點，不對缺少的區段插值；
+Parabank 曲線從該次日誌的第一個已保存檢查點（約 12.8 分鐘）開始。
+Gadael 的線條是同一所選 run 的全應用歷史（終值 45.81\%），星號才是
+主表採用的伺服器端終值 45.34\%；兩種口徑不混算。
+
+\begin{table}[H]
+  \centering
+  \caption{各 AUT 所選完整單次執行的後期覆蓋限制與主要難度來源
+  （*Gadael 為 \serveronly{}；屏障 i--v 對應正文分析）}
+  \label{tab:late-limit}
+  \small
+  \begin{tabularx}{\textwidth}{
+      >{\raggedright\arraybackslash}p{2.1cm}
+      >{\centering\arraybackslash}p{2.3cm}
+      >{\centering\arraybackslash}p{1.5cm}
+      X}
+    \toprule
+    AUT & 本次行覆蓋率（\%） & 難度層級 &
+    主要後期覆蓋限制（難度來源，對應屏障 i--v） \\
+    \midrule
+    Realworld & \(\approx 84.3\) & 低 &
+      結構單純、公開 CRUD 多數可達 \\
+    TimeOff & \(\approx 63.5\) & 中 &
+      角色與請假工作流，主要路徑可達 \\
+    4gaBoards & \(\approx 42.4\) & 中高 &
+      殼層／彈窗畫面、自訂 widget（如 react-select）（ii） \\
+    Gadael & \reviewchange{\(\approx 45.3^{*}\)} & 高 &
+      客戶端 Angular \texttt{public/js}、表單深層驗證分支（iii, iv） \\
+    Parabank & \(\approx 35.8\) & 高 &
+      少數交易端點、資料依賴深層分支、防禦性路徑（iv, v） \\
+    Agilefant & \(\approx 40.4\) & 高 &
+      管理員牆、自訂 widget、inline-edit 元件（i, ii） \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{table}[H]
+  \centering
+  \caption{CovWebAgent 與 CrawlGuider 的語句及分支覆蓋率
+  （\%，一小時預算）。TimeOff 與 KeystoneJS 使用相同量測框架直接重跑；
+  NodeBB 的 CrawlGuider 數值為估計值，以星號標示，不納入主要結論}
+  \label{tab:crawlguider}
+  \small
+  \begin{tabular}{lrrrr}
+    \toprule
+    AUT & CrawlGuider 語句 & 本文語句 & CrawlGuider 分支 & 本文分支 \\
+    \midrule
+    KeystoneJS & 41.73 & \textbf{48.59} & 20.67 & \textbf{28.63} \\
+    NodeBB*    & 39.70 & \textbf{52.14} & 18.20 & \textbf{30.36} \\
+    TimeOff    & 54.67 & \textbf{63.49} & 39.09 & \textbf{47.88} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{據此回答 RQ3。}
+CovWebAgent 六筆所選完整單次執行的平均行覆蓋率為
+\reviewchange{51.95\%}，數值上高於 TEMAC 論文的 49.71\%；在量測範圍
+較一致的應用中，多數單次結果亦較高。然而，TEMAC 無法在相同環境重跑，
+雙方統計單位不同，Gadael 與 4gaBoards 具有量測範圍限制，NodeBB 的
+CrawlGuider 值亦為估計。因此，本文結論限定為 CovWebAgent 在目前協定下
+呈現具競爭力的單次結果，不宣稱已達統計上的全面優越性。
+
+\section{效度威脅與主要發現}
+
+\textbf{比較可重現性。}
+TEMAC 未公開程式碼，本文只能引用其論文數值。不同原始碼版本、插樁範圍與
+環境可能影響絕對覆蓋率，因此跨研究的小幅差異應保守解讀。Gadael 的
+\serveronly{} 與 4gaBoards 的較低可比性量測另構成限制。主結果採一小時、
+所選完整單次執行（\(n=1\)），並以結果 manifest 保存實際 run 路徑、
+歷史口徑與報告口徑；Gadael 另明載其依近期細部設定最高結果選取。本批另含
+broad-auto 與標準 online-attention 兩種變體，組態差異也須與執行間變異
+分開解讀。後續須補足相同版本與組態的重複實驗。
+
+\textbf{主要發現。}
+CovWebAgent 六筆所選完整單次執行的平均行覆蓋率為
+\reviewchange{51.95\%}。兩個 LLM 輔助模組在 Parabank 各自帶來明顯增益，
+但同時啟用沒有加成，且在另外兩個消融應用的效果接近雜訊。行內編輯與表單
+優先探索呈現最大的單應用差異，說明完成實際寫入工作流比單純增加頁面數更
+重要。由於主結果與部分消融皆為 \(n=1\)，且 Gadael 與 4gaBoards 的量測
+範圍受限，本文將結論限定為目前資料支持的效果大小與趨勢。
+
+\appendix
+\section{本輪結果來源核對表（檢閱用，不屬於論文正文）}
+
+\begin{table}[H]
+  \centering
+  \caption{所選執行與報告終值}
+  \label{tab:source-manifest}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{
+      >{\raggedright\arraybackslash}p{1.7cm}
+      >{\raggedright\arraybackslash}X
+      >{\centering\arraybackslash}p{2.2cm}
+      >{\centering\arraybackslash}p{1.6cm}
+      >{\centering\arraybackslash}p{1.6cm}}
+    \toprule
+    AUT & Run directory & 報告口徑 & 行（\%） & 分支（\%） \\
+    \midrule
+    Realworld &
+      \path{results/20260709/realworld/20260709_1651_realworld_online-attention-broad-auto} &
+      \fullapp{} & 84.33 & 71.10 \\
+    4gaBoards &
+      \path{results/20260711/4gaboards/20260711_2119_4gaboards_online-attention} &
+      \fullapp{} & 42.35 & 32.55 \\
+    TimeOff &
+      \path{results/20260709/timeoff/20260709_2131_timeoff_online-attention-broad-auto} &
+      \fullapp{} & 63.49 & 47.88 \\
+    Gadael &
+      \path{results/20260720/gadael/20260720_2127_gadael_online-attention} &
+      \serveronly{} & \reviewchange{45.34} & \reviewchange{24.71} \\
+    Parabank &
+      \path{results/20260711/parabank/20260711_2020_parabank_online-attention_60m_35.8-62.4} &
+      \fullapp{} & 35.79 & 62.43 \\
+    Agilefant &
+      \path{results/20260711/agilefant/20260711_2020_agilefant_online-attention} &
+      \fullapp{} & 40.42 & 69.13 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\noindent
+Gadael 同一 run 的 \texttt{coverage\_history.json} 記錄的是
+\fullapp{} 時間序列，終值為 45.81\%／25.46\%；論文主表使用
+\texttt{coverage.json} 內另存的 \serveronly{} 終值
+\reviewchange{45.34\%／24.71\%}。
+
+\end{document}

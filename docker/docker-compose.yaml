@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  # Faveo PHP/Apache 應用（測試目標）
+  aiguide-faveo:
+    build:
+      context: /home/maple/AgentOccam/web-crawler/git-repository/aiguide_crawler/src/main/java/server_instance/dockerFile/faveo
+      dockerfile: Dockerfile
+    container_name: aiguide-faveo
+    environment:
+      - MYSQL_HOST=mysql
+      - MYSQL_USER=faveo
+      - MYSQL_PASSWORD=faveo123
+      - MYSQL_DB=faveo
+    ports:
+      - "8000:80"
+    volumes:
+      - /home/maple/AgentOccam/web-crawler/git-repository/aiguide_crawler/src/main/java/server_instance/dockerFile/faveo/faveo-helpdesk:/var/www/html
+    depends_on:
+      - mysql
+    networks:
+      - aiguide-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  # MySQL 資料庫
+  mysql:
+    image: mysql:8.0
+    container_name: aiguide-mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=root123
+      - MYSQL_USER=faveo
+      - MYSQL_PASSWORD=faveo123
+      - MYSQL_DATABASE=faveo
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - aiguide-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # PlaywrightAuditor 測試容器
+  aiguide-auditor:
+    build:
+      context: /home/maple/AgentOccam/web-crawler/git-repository/aiguide_python
+      dockerfile: docker/Dockerfile.auditor
+    container_name: aiguide-auditor
+    environment:
+      - PLAYWRIGHT_HEADLESS=1
+      - PLAYWRIGHT_TIMEOUT_MS=5000
+      - FAVEO_URL=http://aiguide-faveo:80
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /home/maple/AgentOccam/web-crawler/git-repository/aiguide_python:/src
+    depends_on:
+      aiguide-faveo:
+        condition: service_healthy
+    networks:
+      - aiguide-network
+    command: bash
+    stdin_open: true
+    tty: true
+
+volumes:
+  mysql-data:
+    driver: local
+
+networks:
+  aiguide-network:
+    driver: bridge

@@ -1,0 +1,51 @@
+version: '3.8'
+
+# Development override for docker-compose.yaml
+# Usage: docker-compose -f docker-compose.yaml -f docker-compose.dev.yaml up
+
+services:
+  aiguide-faveo:
+    environment:
+      APP_DEBUG: "true"
+      BROADCAST_DRIVER: "log"
+      CACHE_DRIVER: "array"
+      QUEUE_CONNECTION: "sync"
+    volumes:
+      - ./logs/faveo:/var/log/apache2
+      - ./logs/faveo-app:/var/www/html/storage/logs
+    ports:
+      - "8000:80"
+      - "8443:443"
+      - "9000:9000"  # XDebug
+
+  mysql:
+    environment:
+      MYSQL_LOG_CONSOLE: "true"
+    volumes:
+      - ./logs/mysql:/var/log/mysql
+      - mysql_data_dev:/var/lib/mysql
+    command: --general-log=1 --general-log-file=/var/log/mysql/general.log
+
+  aiguide-auditor:
+    environment:
+      DEBUG: "true"
+      PYTHONUNBUFFERED: "1"
+      PLAYWRIGHT_DEBUG: "true"
+      FAVEO_URL: "http://aiguide-faveo"
+      PLAYWRIGHT_TIMEOUT_MS: "10000"  # Longer timeout for debugging
+    volumes:
+      - .:/workspace
+      - ./logs/auditor:/workspace/log_files
+    ports:
+      - "5678:5678"  # Debugpy for Python debugging
+    stdin_open: true
+    tty: true
+    command: sleep infinity  # Keep container running for manual testing
+
+volumes:
+  mysql_data_dev:
+    driver: local
+
+networks:
+  aiguide-network:
+    driver: bridge

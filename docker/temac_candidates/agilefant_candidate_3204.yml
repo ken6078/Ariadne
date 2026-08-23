@@ -1,0 +1,37 @@
+services:
+  agilefant-db:
+    image: mysql:5.7
+    container_name: agentoccam-agilefant-db-3204
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: agilefant
+      MYSQL_USER: agilefant
+      MYSQL_PASSWORD: agilefant
+      MYSQL_ROOT_PASSWORD: rootpass
+    volumes:
+      - ../../AUTZIPS/extracted/agilefant/exampledb/exampledb.sql:/docker-entrypoint-initdb.d/001-exampledb.sql:ro
+    command:
+      - --character-set-server=utf8
+      - --collation-server=utf8_general_ci
+
+  agilefant:
+    container_name: agentoccam-agilefant-candidate-3204
+    build:
+      context: ../..
+      dockerfile: docker/agilefant/Dockerfile
+    image: agentoccam/agilefant:3.5.4-coverage
+    restart: unless-stopped
+    depends_on:
+      - agilefant-db
+    environment:
+      DB_HOST: agilefant-db
+      DB_PORT: "3306"
+      DB_WAIT_SECONDS: "90"
+    ports:
+      - "3204:8080"
+      - "3211:6969"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/agilefant/login.jsp >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 40

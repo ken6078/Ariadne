@@ -187,10 +187,18 @@ class PagePerceptor:
             return True
         return bool(cls._DEBUG_NOISE_TEXT_RE.search(txt))
 
+    # "#/admin/exports" is a route; "#section" is a jump within this page. The
+    # two used to be rejected together, which cost nothing on a path-routed app
+    # and cost everything on a hash-routed one: in gadael every in-app link is
+    # "#/..." , so perception.links came back empty for the entire application.
+    _HASH_ROUTE_RE = re.compile(r"^#!?/")
+
     @classmethod
     def _is_navigable_href(cls, href: str) -> bool:
         raw = str(href or "").strip()
-        if not raw or raw.startswith("#") or raw.startswith("javascript:"):
+        if not raw or raw.startswith("javascript:"):
+            return False
+        if raw.startswith("#") and not cls._HASH_ROUTE_RE.match(raw):
             return False
         if cls._NON_HTTP_SCHEME_RE.match(raw) and not raw.startswith(("http://", "https://")):
             return False

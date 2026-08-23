@@ -120,13 +120,44 @@ class TestPlaywrightDriverNavigation(unittest.TestCase):
         driver._step_count = 4
         self.assertTrue(driver._should_capture_step_screenshot("http://localhost:3201/#/admin/requests"))
 
-    def test_gadael_defaults_use_compact_body_html(self):
-        with mock.patch.dict("os.environ", {"AUT_NAME": "gadael"}, clear=False):
+    def test_html_budget_is_not_tied_to_an_aut_name(self):
+        """The capture budget must key off document size, never the AUT name.
+
+        It previously defaulted to compact <body> for gadael specifically, which
+        made a resource limit an application-identity decision.
+        """
+        for aut in ("gadael", "timeoff", ""):
+            with mock.patch.dict("os.environ", {"AUT_NAME": aut}, clear=False):
+                driver = PlaywrightDriver(timeout_ms=4321, base_url="http://localhost:3201")
+            self.assertEqual(driver._browser_html_scope, "document", aut)
+            self.assertFalse(driver._browser_html_compact, aut)
+            self.assertEqual(driver._browser_html_max_chars, 0, aut)
+
+    def test_oversized_document_trips_compaction_for_any_aut(self):
+        with mock.patch.dict(
+            "os.environ", {"AUT_NAME": "some-new-app", "BROWSER_HTML_ADAPT_THRESHOLD": "500"}, clear=False
+        ):
             driver = PlaywrightDriver(timeout_ms=4321, base_url="http://localhost:3201")
 
+        driver._adapt_html_budget(200)
+        self.assertEqual(driver._browser_html_scope, "document")
+
+        driver._adapt_html_budget(5000)
         self.assertEqual(driver._browser_html_scope, "body")
         self.assertTrue(driver._browser_html_compact)
         self.assertEqual(driver._browser_html_max_chars, 200000)
+
+    def test_explicit_env_freezes_the_budget(self):
+        with mock.patch.dict(
+            "os.environ",
+            {"BROWSER_HTML_SCOPE": "document", "BROWSER_HTML_ADAPT_THRESHOLD": "500"},
+            clear=False,
+        ):
+            driver = PlaywrightDriver(timeout_ms=4321, base_url="http://localhost:3201")
+
+        driver._adapt_html_budget(999999)
+        self.assertEqual(driver._browser_html_scope, "document")
+        self.assertFalse(driver._browser_html_compact)
 
     def test_capture_runtime_html_compacts_body_content(self):
         with mock.patch.dict(
@@ -199,7 +230,8 @@ class TestPlaywrightDriverStorageStateRecovery(unittest.TestCase):
             driver.start()
 
         fake_browser.new_context.assert_called_once_with(
-            storage_state={"cookies": [{"name": "connect.sid"}]}
+            storage_state={"cookies": [{"name": "connect.sid"}]},
+            accept_downloads=True,
         )
         self.assertIsNone(driver._pending_storage_state)
 
@@ -210,7 +242,10 @@ class TestPlaywrightDriverStorageStateRecovery(unittest.TestCase):
         with mock.patch("playwright.sync_api.sync_playwright", return_value=fake_sync_playwright_cm):
             driver.start()
 
-        fake_browser.new_context.assert_called_once_with()
+        # accept_downloads is stated explicitly rather than left to the default:
+        # the download event is load-bearing for recognising export actions as
+        # outcomes, and a flipped default would silently disable that again.
+        fake_browser.new_context.assert_called_once_with(accept_downloads=True)
 
 
 class TestPlaywrightDriverLowMemoryArgs(unittest.TestCase):

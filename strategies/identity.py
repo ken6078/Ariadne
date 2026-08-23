@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 # Cross-module strategy imports
 from strategies.form_ops import _build_injector, _fill_form_fields, _submit_form
+from core.page_settle import settle as _settle
 
 
 # ---------------------------------------------------------------------------
@@ -160,31 +161,37 @@ def _switch_account(ctx: AgentContext, username: str, password: str,
         _try_gadael_rest_browser_login,
         _try_realworld_browser_api_login,
     )
-    if getattr(ctx, "aut_name", "") == "gadael":
-        gadael_url = _try_gadael_rest_browser_login(
-            ctx,
-            pw_page,
-            username,
-            password,
-            browser=browser,
-            preferred_landing=f"{ctx.aut_url.rstrip('/')}/#/admin/users",
-        )
-        if gadael_url:
-            _log("P41-Switch", f"Gadael REST session login succeeded at {gadael_url}")
-            ctx._has_authenticated = True
-            try:
-                from main import _unlock_authenticated_landing_context
-                _unlock_authenticated_landing_context(ctx, gadael_url)
-            except Exception:
-                pass
-            return True
+    # API sign-in when the AUT declares one (config/aut_login_profiles.json);
+    # the helper self-selects on the declared strategy, so no name test here.
+    from strategies.blackbox_login import _api_login_spec
+
+    _landing = str(
+        (_api_login_spec(getattr(ctx, "aut_name", ""), "outcome_flag") or {}).get("preferred_landing") or ""
+    )
+    _api_url = _try_gadael_rest_browser_login(
+        ctx,
+        pw_page,
+        username,
+        password,
+        browser=browser,
+        preferred_landing=f"{ctx.aut_url.rstrip('/')}{_landing}" if _landing else "",
+    )
+    if _api_url:
+        _log("P41-Switch", f"API session login succeeded at {_api_url}")
+        ctx._has_authenticated = True
+        try:
+            from main import _unlock_authenticated_landing_context
+            _unlock_authenticated_landing_context(ctx, _api_url)
+        except Exception:
+            pass
+        return True
 
     _on_login = False
-    login_paths = ["/login", "/login/", "/signin", "/auth/login",
-                   "/keystone/signin", "/users/sign_in",
-                   "/public/auth/login", "/user/login", "/"]
-    if getattr(ctx, "aut_name", "") == "gadael":
-        login_paths = ["/#/login"] + login_paths
+    # Same declared list the black-box login uses, so the two paths cannot drift
+    # apart and neither hard-codes an application name.
+    from strategies.blackbox_login import _login_paths_for_aut
+
+    login_paths = _login_paths_for_aut(str(getattr(ctx, "aut_name", "") or ""))
     # The agent is already standing on a login form (re-auth is triggered by
     # p.has_login_form), so the current page IS the login page — try it (and the AUT
     # base) FIRST. Guards two ways the /login-style guesses miss: (a) apps whose login
@@ -222,23 +229,22 @@ def _switch_account(ctx: AgentContext, username: str, password: str,
         except Exception:
             continue
 
-    if getattr(ctx, "aut_name", "") == "realworld":
-        realworld_url = _try_realworld_browser_api_login(
-            ctx,
-            pw_page,
-            username,
-            password,
-            browser=browser,
-        )
-        if realworld_url:
-            _log("P41-Switch", f"RealWorld API session login succeeded at {realworld_url}")
-            ctx._has_authenticated = True
-            try:
-                from main import _unlock_authenticated_landing_context
-                _unlock_authenticated_landing_context(ctx, realworld_url)
-            except Exception:
-                pass
-            return True
+    realworld_url = _try_realworld_browser_api_login(
+        ctx,
+        pw_page,
+        username,
+        password,
+        browser=browser,
+    )
+    if realworld_url:
+        _log("P41-Switch", f"API session login (verify_username) succeeded at {realworld_url}")
+        ctx._has_authenticated = True
+        try:
+            from main import _unlock_authenticated_landing_context
+            _unlock_authenticated_landing_context(ctx, realworld_url)
+        except Exception:
+            pass
+        return True
 
     if not _on_login:
         _log("P41-Switch", "Could not find login form via generic discovery")
@@ -340,7 +346,7 @@ def _switch_account(ctx: AgentContext, username: str, password: str,
 
     try:
         _time.sleep(2)
-        pw_page.wait_for_load_state("networkidle", timeout=8000)
+        _settle(pw_page, 8000)
     except Exception:
         pass
 

@@ -7,6 +7,7 @@ import time
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
+from agent_framework.page_perception import PagePerceptor
 from core.logging import _log, _think
 from core.classifiers import (
     classify_crud_intent as _classify_crud_intent,
@@ -52,6 +53,12 @@ _WORKFLOW_COMMIT_RE = re.compile(
     r"\b(save|submit|create|add|update|send|apply|confirm|approve|reject|accept)\b",
     re.IGNORECASE,
 )
+# Multi-step wizards advance with "Continue"/"Next", which is a commit of the
+# current step even though it is not a save verb. Deliberately kept OUT of
+# _WORKFLOW_COMMIT_RE: that regex also scores frontier affordances, where a
+# pagination "Next page" must not read as a commit. Used only right after a
+# successful widget interaction on the same page.
+_WIZARD_ADVANCE_RE = re.compile(r"\b(continue|next|proceed|forward)\b", re.IGNORECASE)
 _WORKFLOW_NEGATIVE_RE = re.compile(
     r"\b(toggle navigation|navbar|menu|cancel|back|close|delete|remove|reset|clear|logout|sign out|sign in|login)\b",
     re.IGNORECASE,
@@ -286,33 +293,7 @@ def _explore_page_tabs(ctx: AgentContext) -> int:
             except Exception:
                 pass
 
-            # Register elements from the newly visible tab content
-            new_state = browser.observe_state()
-            _register_page_elements(ctx, new_state)
-
-            # Enqueue links from the tab content into BFS queue
-            new_html = str(new_state.get("html") or "")
-            new_elements = ctx.viewport.get_actionable_elements(new_html, required_resources=[])
-            aut_origin = urlparse(ctx.aut_url).netloc
-            enqueued = 0
-            for c in new_elements:
-                tag = c.get("tag", "")
-                if tag != "a":
-                    continue
-                href = c.get("href", "") or c.get("url", "")
-                link_text = c.get("text", "")
-                if not href:
-                    continue
-                full_url = urljoin(str(new_state.get("url", "")), href)
-                if urlparse(full_url).netloc != aut_origin:
-                    continue
-                normalized = _normalize_url(full_url)
-                if normalized not in ctx._visited_links:
-                    tier = _classify_link_tier(link_text, href)
-                    _bfs_enqueue(ctx, full_url, tier)
-                    enqueued += 1
-            if enqueued:
-                _log("P44-Tabs", f"Tab '{text}' revealed {enqueued} new link(s)")
+            new_state = _harvest_revealed_links(ctx, "P44-Tabs", f"Tab '{text}'")
 
             # Track coverage after each tab click
             try:
@@ -481,6 +462,13 @@ def _bfs_dequeue(ctx: AgentContext, *, new_family_only: bool = False) -> Optiona
             best_url = None
             best_score = float("-inf")
             best_idx = -1
+            # Diagnostic: the best candidate whose route family has never been
+            # entered, tracked alongside the winner. The novelty boost is capped
+            # at +4.5 while live-workflow scoring reaches +8, so a never-seen
+            # feature area can lose every single time without leaving a trace —
+            # gadael queued all 12 Admin menu routes and visited 3 of them.
+            best_novel_url = None
+            best_novel_score = float("-inf")
 
             for idx, url in enumerate(list(q)):
                 normalized = _normalize_url(url)
@@ -532,6 +520,14 @@ def _bfs_dequeue(ctx: AgentContext, *, new_family_only: bool = False) -> Optiona
                 if commit_active and live_commit_present and normalized != commit_url:
                     continue
                 candidate_score = _frontier_url_rank(ctx, url)
+                try:
+                    from main import _frontier_unvisited_family_novelty_boost
+                    if _frontier_unvisited_family_novelty_boost(ctx, url) > 0.0 \
+                            and candidate_score > best_novel_score:
+                        best_novel_url = url
+                        best_novel_score = candidate_score
+                except Exception:
+                    pass
                 if (
                     candidate_score > best_score
                     or (candidate_score == best_score and (best_idx < 0 or idx < best_idx))
@@ -542,6 +538,14 @@ def _bfs_dequeue(ctx: AgentContext, *, new_family_only: bool = False) -> Optiona
 
             q.clear()
             q.extend(survivors)
+
+            if best_url and best_novel_url and best_novel_url != best_url:
+                _log(
+                    "FrontierRank",
+                    f"passed over never-entered family {best_novel_url} "
+                    f"(score={best_novel_score:.2f}) for {best_url} (score={best_score:.2f}, "
+                    f"margin={best_score - best_novel_score:.2f})",
+                )
 
             if best_url:
                 try:
@@ -582,6 +586,154 @@ def _bfs_higher_tiers_pending(ctx: AgentContext, than_tier: int) -> bool:
     return False
 
 
+def _harvest_revealed_links(ctx: AgentContext, tag: str, what: str) -> Dict[str, Any]:
+    """Re-observe the page and queue whatever links just became reachable.
+
+    Shared by the two disclosure controls — tabs and menu roots — because the
+    reason for clicking either is the same: their contents do not exist in the
+    DOM until they are opened, so no link-following path can see them.
+    """
+    browser = ctx.runtime.browser
+    new_state = browser.observe_state()
+    _register_page_elements(ctx, new_state)
+
+    aut_origin = urlparse(ctx.aut_url).netloc
+    new_html = str(new_state.get("html") or "")
+    # PagePerceptor, not the viewport: get_actionable_elements never emits an
+    # href key at all — the URL survives only inside the selector string — so the
+    # `c.get("href")` this used to read was empty for every candidate and nothing
+    # was ever queued. P44-Tabs appears in 234 run logs and "revealed N new
+    # link(s)" in none of them: the tab handler has been clicking tabs and
+    # discarding everything they revealed for the whole life of the project.
+    enqueued = 0
+    for link in PagePerceptor()._extract_links(new_html):
+        href = link.href
+        if not href:
+            continue
+        full_url = urljoin(str(new_state.get("url", "")), href)
+        if urlparse(full_url).netloc != aut_origin:
+            continue
+        if _normalize_url(full_url) in ctx._visited_links:
+            continue
+        _bfs_enqueue(ctx, full_url, _classify_link_tier(link.text, href))
+        enqueued += 1
+    if enqueued:
+        _log(tag, f"{what} revealed {enqueued} new link(s)")
+    return new_state
+
+
+# A menu root discloses navigation rather than performing it, and its entries do
+# not exist in the DOM until it is opened. Measured on gadael: the Admin menu is
+# `<a href="" bs-dropdown="menu.admin">`, its items are rendered by the directive
+# on click, and a 30-minute run opened it zero times — leaving 74 of the app's 90
+# routes unvisited, 50 of them under that one menu. agilefant's `Actions` button
+# and 4gaboards' board menus have the same shape, so this is matched structurally
+# and names no application.
+_MENU_ROOT_SELECTORS = (
+    '[data-toggle="dropdown"]',
+    '[data-bs-toggle="dropdown"]',
+    '[bs-dropdown]',
+    'a.dropdown-toggle',
+    'button.dropdown-toggle',
+    '[aria-haspopup="true"]',
+    '[aria-haspopup="menu"]',
+)
+
+
+def _explore_menu_roots(ctx: AgentContext) -> int:
+    """Open each unopened menu root once per route, to reveal what it hides."""
+    if str(os.environ.get("DISABLE_MENU_ROOT_REVEAL", "")).strip().lower() in {"1", "true", "yes"}:
+        return 0
+    page = getattr(ctx.runtime.browser, "page", None)
+    if page is None:
+        return 0
+
+    # A menu root is often `<a href="">`. Where the framework calls
+    # preventDefault (gadael's bs-dropdown does) the click is inert; where it
+    # does not, the anchor reloads the page — which would discard a part-filled
+    # wizard. Cheap to avoid: leave routes alone while a workflow is in flight.
+    url = str(getattr(page, "url", "") or "")
+    try:
+        from core import workflow_funnel as _wf
+
+        entry = (getattr(ctx, "_workflow_funnel", None) or {}).get(_wf._route_of(url))
+        stages = entry.get("stages") or {} if isinstance(entry, dict) else {}
+        if (stages.get("filled", 0) or stages.get("widget", 0)) and not stages.get("committed", 0):
+            return 0
+    except Exception:
+        pass
+
+    route = _logical_route_path(url)
+    opened_before = getattr(ctx, "_menu_roots_opened", None)
+    if not isinstance(opened_before, set):
+        opened_before = set()
+        ctx._menu_roots_opened = opened_before
+
+    budget = max(0, int(os.environ.get("MENU_ROOT_REVEAL_MAX", "4") or 0))
+
+    # One element commonly matches several of the selectors — gadael's roots are
+    # both `[bs-dropdown]` and `a.dropdown-toggle` — so gather first and dedupe
+    # on the element itself. Keying on the selector string instead opened every
+    # such menu twice, and against the real application that spent the whole
+    # 4-click budget on 2 menus.
+    candidates = []
+    marks: set = set()
+    for selector in _MENU_ROOT_SELECTORS:
+        try:
+            found = page.query_selector_all(selector)
+        except Exception:
+            continue
+        for el in found:
+            try:
+                mark = el.evaluate("e => e.outerHTML")[:400]
+            except Exception:
+                continue
+            if mark in marks:
+                continue
+            marks.add(mark)
+            candidates.append(el)
+
+    clicked = 0
+    seen: set = set()
+    for el in candidates:
+        if clicked >= budget:
+            break
+        try:
+            label = (el.inner_text() or el.get_attribute("aria-label") or "").strip()[:40]
+            key = f"{route}|{label}"
+            if key in opened_before or key in seen:
+                continue
+            seen.add(key)
+            # Already-open menus have nothing left to disclose.
+            if (el.get_attribute("aria-expanded") or "").lower() == "true":
+                continue
+            if not el.is_visible():
+                continue
+            el.click(timeout=2000)
+            page.wait_for_timeout(400)
+        except Exception:
+            continue
+        opened_before.add(key)
+        clicked += 1
+        _log("MenuReveal", f"opened menu root '{label or '(unlabelled)'}' on {route}")
+        try:
+            _harvest_revealed_links(ctx, "MenuReveal", f"Menu '{label or '(unlabelled)'}'")
+        except Exception:
+            pass
+        # Leave the page as it was found: an open menu overlays the content
+        # and would make the next perception snapshot describe the menu
+        # rather than the page.
+        try:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
+        except Exception:
+            pass
+
+    if clicked:
+        _log("MenuReveal", f"opened {clicked} menu root(s) on {route}")
+    return clicked
+
+
 def _enqueue_current_page_links(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> int:
     """Discover one page's same-origin links and add them to BFS once."""
     from main import (
@@ -592,6 +744,7 @@ def _enqueue_current_page_links(ctx: AgentContext, p: Perception, state: Dict[st
 
     aut_origin = urlparse(ctx.aut_url).netloc
     _explore_page_tabs(ctx)
+    _explore_menu_roots(ctx)
     _record_page_cluster_observation(ctx, state, p)
 
     current_norm = _normalize_url(p.url)
@@ -690,6 +843,16 @@ def _logical_route_path(url: str) -> str:
     if parsed.fragment:
         return parsed.fragment if parsed.fragment.startswith("/") else f"/{parsed.fragment}"
     return parsed.path or "/"
+
+
+def _funnel_mark(ctx: AgentContext, p: Any, stage: str) -> None:
+    """Record workflow progress without letting instrumentation break a run."""
+    try:
+        from core import workflow_funnel as _wf
+
+        _wf.mark(ctx, str(getattr(p, "url", "") or ""), stage)
+    except Exception:
+        pass
 
 
 def _widget_teacher_cooldown_reason(ctx: AgentContext, *keys: str) -> str:
@@ -980,9 +1143,14 @@ def _commit_after_widget_change(ctx: AgentContext, recipe: str, target: str) -> 
                 text = (btn.text_content() or btn.get_attribute("value") or "").strip()
                 if not text or _WORKFLOW_NEGATIVE_RE.search(text):
                     continue
-                if not _WORKFLOW_COMMIT_RE.search(text):
+                if not (_WORKFLOW_COMMIT_RE.search(text) or _WIZARD_ADVANCE_RE.search(text)):
                     continue
                 _log("FailureRepair", f"commit-after-widget: clicking '{text}' after {recipe}")
+                try:
+                    from core import workflow_funnel as _wf
+                    _wf.mark(ctx, str(getattr(page, "url", "") or ""), "clicked_advance")
+                except Exception:
+                    pass
                 btn.click()
                 page.wait_for_timeout(700)
                 _record_failure_repair(
@@ -1131,6 +1299,126 @@ def _select_after_open_chooser(ctx: AgentContext, target: str, expected_url: str
     return False
 
 
+# Repeated, similarly sized sibling shapes inside an SVG are how the web draws a
+# SELECTABLE GRID: timeline day columns, calendar cells, gantt bars, heat-map
+# tiles. They carry click handlers but expose NO form control, so field-filling
+# and the select/checkbox/chooser recipes can never reach them — the agent sees
+# only the surrounding text inputs and buttons.
+#
+# The detection below is deliberately structural (shape repetition + size
+# similarity) rather than app-specific: it names no framework, class or route,
+# so any AUT drawing a selectable grid is covered by the same rule.
+_GRAPHIC_GRID_PROBE = r"""() => {
+  const SHAPES = ['rect', 'path', 'circle', 'polygon', 'ellipse'];
+  const groups = new Map();
+  for (const svg of document.querySelectorAll('svg')) {
+    for (const node of svg.querySelectorAll(SHAPES.join(','))) {
+      const b = node.getBoundingClientRect();
+      if (b.width < 5 || b.height < 5) continue;                 // decoration
+      if (b.width * b.height < 120) continue;                    // too small to aim at
+      if (b.bottom < 0 || b.top > innerHeight) continue;          // off-screen
+      // Bucket by drawn identity + coarse size: members of one grid are drawn by
+      // the same code path and share dimensions.
+      const cls = node.getAttribute('class') || '';
+      const key = [node.tagName, cls,
+                   Math.round(b.width / 5), Math.round(b.height / 5)].join('|');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({x: b.x, y: b.y, w: b.width, h: b.height, cls: cls});
+    }
+  }
+  const out = [];
+  for (const [key, cells] of groups) {
+    if (cells.length < 4) continue;                              // not a grid
+    cells.sort((a, b) => (a.x - b.x) || (a.y - b.y));
+    out.push({key: key, count: cells.length, classed: !!cells[0].cls,
+              area: Math.round(cells[0].w * cells[0].h),
+              cells: cells.slice(0, 40)});
+  }
+  // Ranking, in order, and each key earned by a wrong pick observed on a real
+  // timeline widget:
+  //   classed — an unclassed shape is the backdrop the meaningful cells are
+  //     painted on. The full-height day columns (29x250) are the largest thing
+  //     on screen and mean nothing.
+  //   area    — among styled grids, a thin strip is an axis/ruler/legend; the
+  //     region a user points at is the large one. Ranking by count instead put
+  //     a 78-cell day-label ruler (30x20) ahead of the 44 selectable time
+  //     blocks (29x77).
+  //   count   — breaks the remaining tie: a 4-cell selection overlay is exactly
+  //     the size of the blocks it covers but is not the thing to click.
+  // Getting this wrong is not merely slow: committing after a wrong pick
+  // advances a wizard before anything has been selected.
+  out.sort((a, b) =>
+      (b.classed - a.classed) || (b.area - a.area) || (b.count - a.count));
+  return out.slice(0, 3);
+}"""
+
+
+def _graphic_grid_candidates(ctx: AgentContext, current_url: str, route_path: str) -> List[Dict[str, Any]]:
+    """Candidates for selectable graphic grids (timelines, calendars, charts)."""
+    page = getattr(getattr(ctx.runtime, "browser", None), "page", None)
+    if page is None:
+        return []
+    try:
+        groups = page.evaluate(_GRAPHIC_GRID_PROBE) or []
+    except Exception:
+        return []
+    out: List[Dict[str, Any]] = []
+    for group in groups:
+        cells = group.get("cells") or []
+        if len(cells) < 4:
+            continue
+        selector = f"svg-grid:{group.get('key')}"
+        if selector in getattr(ctx, "_widget_teacher_tried", set()):
+            continue
+        cooldown_key = f"graphic_region_select|{route_path}|{selector}"
+        family_key = f"graphic_region_select|{route_path}"
+        if _widget_teacher_cooldown_reason(ctx, cooldown_key, family_key):
+            continue
+        out.append({
+            "selector": selector,
+            "recipe": "graphic_region_select",
+            "score": 78 if group.get("classed") else 70,
+            "reason": f"selectable graphic grid ({group.get('count')} cells)",
+            "text": "",
+            "cells": cells,
+            "cooldown_keys": [cooldown_key, family_key],
+            "url": current_url,
+        })
+    return out
+
+
+def _select_graphic_region(ctx: AgentContext, candidate: Dict[str, Any]) -> bool:
+    """Click two cells of a graphic grid to establish a range.
+
+    Range-over-a-grid is the dominant interaction for these widgets (from/to on a
+    timeline, start/end on a calendar), and a two-click range degrades to a
+    harmless double selection on single-pick widgets. Clicking near the top of
+    the first cell and the bottom of the last also sweeps the within-cell axis
+    (e.g. hour of day) where the widget has one.
+    """
+    page = getattr(getattr(ctx.runtime, "browser", None), "page", None)
+    cells = candidate.get("cells") or []
+    if page is None or len(cells) < 2:
+        return False
+    first = cells[0]
+    last = cells[min(2, len(cells) - 1)]
+    try:
+        page.mouse.click(first["x"] + first["w"] / 2, first["y"] + min(4, first["h"] / 4))
+        page.wait_for_timeout(700)
+        page.mouse.click(last["x"] + last["w"] / 2, last["y"] + last["h"] - min(4, last["h"] / 4))
+        page.wait_for_timeout(900)
+    except Exception as exc:
+        _log("WidgetTeacher", f"graphic_region_select failed: {exc}")
+        return False
+    if ctx.last_state_hash:
+        try:
+            ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, str(candidate.get("selector") or ""))
+        except Exception:
+            pass
+    _log("WidgetTeacher", f"graphic_region_select clicked 2 cells -> {candidate.get('reason')}")
+    return True
+
+
 def _widget_teacher_candidates(ctx: AgentContext, p: Perception) -> List[Dict[str, Any]]:
     snapshot = getattr(ctx, "_structured_observer_latest", {}) or {}
     elements = snapshot.get("elements") or []
@@ -1199,6 +1487,15 @@ def _widget_teacher_candidates(ctx: AgentContext, p: Perception) -> List[Dict[st
         ):
             recipe, score, reason = "open_chooser", 80, "custom dropdown/chooser widget"
 
+        # A navigation menu root, as decided by the observer from the attributes
+        # the selector and the text do not carry. Ranked above the other choosers
+        # because opening one does not just fill a field — it is the only way the
+        # routes behind it ever enter the DOM, and until it is opened they are
+        # invisible to every link-following path the run has. In gadael this is
+        # the difference between 18 reachable routes and 90.
+        if not recipe and element.get("menu_root"):
+            recipe, score, reason = "open_chooser", 88, "navigation menu root (reveals hidden routes)"
+
         if not recipe:
             continue
         key = f"{current_url}|{selector}|{recipe}"
@@ -1218,6 +1515,11 @@ def _widget_teacher_candidates(ctx: AgentContext, p: Perception) -> List[Dict[st
             "text": text[:120],
             "cooldown_keys": [cooldown_key, family_cooldown_key],
         })
+
+    # Graphic grids are not in the structured-observer element list at all (they
+    # are SVG shapes, not form controls), so they are probed from the live DOM
+    # instead of the perceived-element loop above.
+    candidates.extend(_graphic_grid_candidates(ctx, current_url, current_route_path))
 
     candidates.sort(key=lambda item: int(item.get("score", 0)), reverse=True)
     return candidates
@@ -1241,10 +1543,24 @@ def _maybe_run_widget_teacher(ctx: AgentContext, p: Perception, state: Dict[str,
     # candidate is genuinely novel and worth one probe now.
     _preview_candidates = _widget_teacher_candidates(ctx, p)
     has_novel_widget = any(
-        str(c.get("recipe")) in {"open_chooser", "select_alternative", "toggle_control"}
+        str(c.get("recipe")) in {
+            "open_chooser", "select_alternative", "toggle_control", "graphic_region_select",
+        }
         for c in _preview_candidates
     )
-    if stall < min_stall and not frontier_count and not has_novel_widget:
+    # A submit that produced no write is the strongest possible evidence that the
+    # page holds a control the rules cannot drive — the fields were filled and the
+    # button was pressed, yet nothing reached the server. Waiting for min_stall
+    # here wastes the one moment the teacher is most likely to help, and the flag
+    # was previously set and never read by anyone.
+    silent_noop = bool(getattr(ctx, "_last_post_submit_silent_noop", False))
+    if silent_noop and _preview_candidates:
+        _log(
+            "WidgetTeacher",
+            f"engaging after silent no-op submit ({len(_preview_candidates)} candidate(s)) "
+            f"— stall={stall} would otherwise have gated this",
+        )
+    if stall < min_stall and not frontier_count and not has_novel_widget and not silent_noop:
         return "DONE"
 
     from main import (
@@ -1379,9 +1695,28 @@ def _maybe_run_widget_teacher(ctx: AgentContext, p: Perception, state: Dict[str,
         if recipe == "open_chooser" and _select_after_open_chooser(
             ctx, selector, expected_url=str(getattr(p, "url", "") or "")
         ):
+            _funnel_mark(ctx, p, "widget")
             ctx._recent_actions.append(f"WidgetTeacher:open_chooser {selector}")
             _log("WidgetTeacher", f"open_chooser direct open+select -> {selector}")
             return "CONTINUE"
+
+        # A graphic grid has no selector the generic click action can target: the
+        # cells are SVG shapes addressed by viewport coordinates, so drive the
+        # live page directly rather than through ActionCommand.
+        if recipe == "graphic_region_select":
+            if _select_graphic_region(ctx, candidate):
+                # Commit the selection before anything else re-plans this page.
+                # A graphic selection lives only in the widget's scope: the
+                # generic form planner sees the same page still carrying text
+                # inputs, schedules fill_form + submit_form, and the re-fill
+                # wipes the selection — which is why the timeline was clicked
+                # successfully and the wizard still never advanced.
+                _commit_after_widget_change(ctx, recipe, selector)
+                _funnel_mark(ctx, p, "widget")
+                ctx._recent_actions.append(f"WidgetTeacher:graphic_region_select {selector}")
+                return "CONTINUE"
+            ctx._widget_teacher_pending = {}
+            return "DONE"
 
         result = ctx.runtime.browser.execute(ActionCommand(
             goal_id="widget_teacher",

@@ -1,0 +1,61 @@
+# Candidate TEMAC/WebRLED AUT compose.
+# This exposes fixed-universe Istanbul instrumentation for Gadael's Node server.
+# Gadael also ships a browser-side Angular application; that client source is
+# intentionally outside this server-source metric until a browser collector is added.
+services:
+  mongodb:
+    container_name: agentoccam-gadael-mongodb-3201
+    image: mongo:4.4
+    restart: unless-stopped
+    tmpfs:
+      - /data/db
+
+  mail:
+    container_name: agentoccam-gadael-mail-3201
+    image: mailhog/mailhog:v1.0.1
+    restart: unless-stopped
+
+  app:
+    container_name: agentoccam-gadael-candidate-3201
+    build:
+      context: ..
+      dockerfile: gadael/Dockerfile
+    image: agentoccam/gadael:0.1.4-coverage
+    restart: unless-stopped
+    ports:
+      - "3201:3000"
+      - "3206:9228"
+    volumes:
+      - ../gadael_source_coverage_register.js:/app/coverage/gadael_source_coverage_register.js:ro
+    environment:
+      - APP_HOST=0.0.0.0
+      - APP_PORT=3000
+      # Required by Gadael mail and auth redirect workflows.  Without this,
+      # invitation submission crashes in url.parse(undefined).
+      - CALLBACK_URL=http://localhost:3201
+      # Keep GUI text stable for the agent and avoid noisy missing-translation logs.
+      - APP_LANGUAGE=en
+      # Gadael uses this flag to defer expensive statistics refreshes until
+      # after CRUD responses, matching its normal production setup.
+      - POSTPONE=true
+      # Capture generated emails locally so invitation/reset workflows can
+      # execute without relying on external SMTP or leaking test mail.
+      - MAIL_HOST=mail
+      - MAIL_PORT=1025
+      - MAIL_HEADER=Gadael Test Mail
+      - MAIL_ADDRESS=gadael@example.invalid
+      - DB_HOST=mongodb:27017/
+      - DB_NAME=gadael
+      - DB_INIT=true
+      - APP_CRYPTO_KEY=agentoccam-gadael-experiment-session-key
+      - NODE_OPTIONS=--require /app/coverage/gadael_source_coverage_register.js
+      - SOURCE_COVERAGE_PORT=9228
+      - SOURCE_COVERAGE_INCLUDE=app.js,config.js,models.js,api/,modules/,rest/,schema/
+    depends_on:
+      - mongodb
+      - mail
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://localhost:3000 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30

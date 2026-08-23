@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from core.logging import _log, _think
+from core.page_settle import settle as _settle
 
 if TYPE_CHECKING:
     from main import AgentContext
@@ -321,7 +322,7 @@ def _handle_delete_confirmation(ctx: "AgentContext") -> None:
                     params={"selector": sel},
                 ))
                 try:
-                    page.wait_for_load_state("networkidle", timeout=5000)
+                    _settle(page, 5000)
                 except Exception:
                     pass
                 _log("DeleteCmd", f"  Confirmed deletion via {sel}")

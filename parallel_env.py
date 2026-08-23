@@ -16,6 +16,7 @@ try:
         _ABLATION_AUTS,
     )
     from .launcher_config import SUPERVISOR_SAFE_OVERRIDES, apply_registry_env
+    from .env_paths import resolve_key_file, resolve_python_bin
 except ImportError:
     from launcher import (
         ALWAYS_ON as GUI_ALWAYS_ON,
@@ -25,6 +26,7 @@ except ImportError:
         _ABLATION_AUTS,
     )
     from launcher_config import SUPERVISOR_SAFE_OVERRIDES, apply_registry_env
+    from env_paths import resolve_key_file, resolve_python_bin
 
 
 def _resolve_script_dir() -> Path:
@@ -617,12 +619,10 @@ def build_gui_parallel_env(
         env["PLAYWRIGHT_HEADLESS"] = "1"
         env["PLAYWRIGHT_SLOW_MO"] = "0"
 
-    conda_python = Path("/home/maple/ana/bin/python")
-    if conda_python.exists():
-        env["PYTHON_BIN"] = str(conda_python)
+    env["PYTHON_BIN"] = resolve_python_bin(SCRIPT_DIR)
 
-    key_file = Path("/home/maple/AgentOccam/key.sh")
-    if key_file.exists():
+    key_file = resolve_key_file(SCRIPT_DIR)
+    if key_file is not None:
         try:
             result = subprocess.run(
                 ["bash", "-c", f"source {key_file} && env"],

@@ -1,6 +1,7 @@
 """Form filling, submission, P40 multi-section, P42 file upload."""
 from __future__ import annotations
 
+import datetime as _dt
 import os
 import re
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
@@ -32,6 +33,7 @@ from core.input_strategy import (
     extract_field_metadata, distinguish_same_role_fields,
 )
 from core.llm_service import LLMFormService
+from core.page_settle import settle as _settle
 
 if TYPE_CHECKING:
     from main import AgentContext
@@ -553,6 +555,84 @@ _AUTH_URL_RE = re.compile(
     r"/(?:login|logout|signin|signout|j_security_check)(?:\.[a-z]+)?(?:[?#]|$)", re.I,
 )
 
+# Measurement and telemetry traffic the HARNESS generates, which is not the
+# application doing anything. The browser-side coverage collector POSTs to
+# /coverage/browser on a timer, so a submit that changed nothing still looked
+# like "committed 5 write(s): ['browser','browser',…]" — the effect gate then
+# reported success for a form that never reached the server, which is exactly
+# the silent-no-op it exists to catch.
+_TELEMETRY_URL_RE = re.compile(
+    r"/(?:coverage|__coverage__|istanbul|jacoco|telemetry|metrics|analytics|beacon)(?:/|[?#]|$)",
+    re.I,
+)
+
+
+def _route_submits_without_writing_local(ctx: Any, url: str) -> bool:
+    """This route has submitted at least once and never written.
+
+    The evidence that the form is being filled in a way the application refuses.
+    Local copy of main's predicate so form filling does not import main.
+    """
+    if not url:
+        return False
+    try:
+        from core import workflow_funnel as _wf
+
+        entry = (getattr(ctx, "_workflow_funnel", None) or {}).get(_wf._route_of(url))
+        if not isinstance(entry, dict):
+            return False
+        stages = entry.get("stages") or {}
+        return bool(stages.get("submitted", 0)) and not stages.get("committed", 0)
+    except Exception:
+        return False
+
+
+_DATE_VALUE_RE = re.compile(r"^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*$")
+
+
+def _repair_stale_llm_date(ctx: Any, semantic_role: str, value: str) -> str:
+    """Replace an LLM date that fell in the past with the field's own generator value.
+
+    An LLM answers date questions from its training data, so it happily fills a
+    scheduling form with "2023-11-01" — a date two years before the run. The
+    form accepts it, the widget selects a period, the wizard advances, and the
+    server then rejects the whole thing: a funnel of 20 visits reached
+    `advanced` seven times and `committed` zero times entirely for this reason.
+
+    The rule needs no list of "future-ish" fields. The deterministic generator
+    already encodes each role's semantics (START_DATE → today+2), so a past LLM
+    value is only overridden when the generator itself yields a future date —
+    which keeps birth-date style roles, whose generators produce past dates,
+    untouched.
+
+    Returns the replacement, or "" to keep the original.
+    """
+    m = _DATE_VALUE_RE.match(str(value or ""))
+    if not m:
+        return ""
+    try:
+        given = _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return ""
+    today = _dt.date.today()
+    if given >= today:
+        return ""
+    generator = getattr(ctx, "generator", None)
+    if generator is None:
+        return ""
+    try:
+        candidate = str(generator.generate(semantic_role) or "")
+    except Exception:
+        return ""
+    gm = _DATE_VALUE_RE.match(candidate)
+    if not gm:
+        return ""
+    try:
+        generated = _dt.date(int(gm.group(1)), int(gm.group(2)), int(gm.group(3)))
+    except ValueError:
+        return ""
+    return candidate if generated >= today else ""
+
 
 def _is_save_request(req: Any) -> bool:
     """True for a write/commit request (not a read that fired on the click).
@@ -565,9 +645,15 @@ def _is_save_request(req: Any) -> bool:
     method = getattr(req, "method", "")
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
         return False
+    url = str(getattr(req, "url", "") or "")
+    # Harness traffic is never an application write. The browser-side coverage
+    # collector POSTs on a timer, so without this a submit that changed nothing
+    # still read as "committed 5 write(s): ['browser','browser',…]" and the
+    # effect gate reported success for a form that never reached the server.
+    if _TELEMETRY_URL_RE.search(url):
+        return False
     if method in ("PUT", "PATCH", "DELETE"):
         return True
-    url = str(getattr(req, "url", "") or "")
     if _READ_ENDPOINT_RE.search(url):
         # a read that happens to also contain a save-verb (e.g. .../getSavedItems) stays a read
         return False
@@ -1433,6 +1519,10 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                     _resource_pool_add(ctx, _rk, str(_opt))   # first real id is enough
                     break
 
+    _preserve_prefilled_on_route = _route_submits_without_writing_local(
+        ctx, str(state.get("url", "") or "")
+    )
+
     for ff in perception.form_fields:
         ff.semantic_role = canonicalize_semantic_role(ff.semantic_role)
         if ff.selector in filled_selectors:
@@ -1450,6 +1540,34 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
         # UNKNOWN fields: try LLM value first, then use type-based fallback
         # instead of skipping entirely (they may be valid fields with unusual names)
         _unknown_field = ff.semantic_role == "UNKNOWN"
+
+        # Preserve values the APPLICATION computed, on routes where our submits
+        # are landing as nothing.
+        #
+        # Some fields are not blanks to fill but results the app already derived
+        # from earlier input — a distribution quantity, a total, a balance. The
+        # agent's default is "a field exists, so fill it", which overwrites the
+        # computation and invalidates the form: observed on a leave wizard, where
+        # filling the pre-computed quantity flipped the form back to incomplete
+        # and disabled its own Save, so the submit reached the server as nothing.
+        #
+        # Rather than classify fields up front (many prefilled values SHOULD be
+        # replaced — a select's placeholder, a default date range), this is gated
+        # on evidence: only a route that has already submitted without writing
+        # preserves what it finds. Routes whose submits commit are untouched, and
+        # the read costs nothing on them.
+        if _preserve_prefilled_on_route:
+            try:
+                _existing = _live_page.input_value(ff.selector, timeout=400) if _live_page is not None else ""
+            except Exception:
+                _existing = ""
+            if str(_existing or "").strip():
+                _log(
+                    "FormFill",
+                    f"{ff.semantic_role} {ff.selector} already holds {_existing!r} and this "
+                    f"route's submits are not writing — leaving the application's value alone",
+                )
+                continue
 
         # Strategy-aware value selection: use InputStrategyManager if available
         value = ""
@@ -1492,6 +1610,16 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
         if not value and ff.selector in _llm_values:
             value = _llm_values[ff.selector]
             source = "llm"
+            repaired = _repair_stale_llm_date(ctx, ff.semantic_role, value)
+            if repaired:
+                _log(
+                    "FormFill",
+                    f"{ff.semantic_role}: LLM gave a past date {value!r}; using {repaired!r} "
+                    f"— the field's generator produces a future date, so the model is "
+                    f"answering from its training data rather than this run's clock",
+                )
+                value = repaired
+                source = "llm+date_repair"
 
         # Priority 2: InputStrategyManager (adaptive, constraint-aware)
         if not value and _strategy and ff.selector in _field_meta_map:
@@ -1734,6 +1862,12 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
         payload_key = ff.semantic_role if ff.semantic_role != "UNKNOWN" else ff.selector
         payload[payload_key] = value
         _log("Action", f"fill {ff.semantic_role} -> {ff.selector} (source={source})")
+        try:
+            from core import workflow_funnel as _funnel
+
+            _funnel.mark(ctx, str(state.get("url", "") or ""), "filled")
+        except Exception:
+            pass
 
         # Mark this element as interacted in the graph
         if ctx.last_state_hash:
@@ -2429,6 +2563,18 @@ def _record_submit_write_effect(ctx: AgentContext, from_result: Any = None) -> N
         if _is_save_request(r) and not _AUTH_URL_RE.search(str(getattr(r, "url", "") or ""))
     ]
     ctx._last_submit_committed = bool(writes)
+    try:
+        from core import workflow_funnel as _wf
+
+        _cur = str(getattr(getattr(ctx.runtime, "browser", None), "page", None).url or "")
+        # "submitted" = a submit attempt was evaluated; "committed" = a write
+        # landed. Keeping them apart is the whole point: they used to share
+        # one name, so "submitted but nothing happened" read as "advanced".
+        _wf.mark(ctx, _cur, "submitted")
+        if writes:
+            _wf.mark(ctx, _cur, "committed")
+    except Exception:
+        pass
     ctx._last_submit_write_effects = [getattr(r, "url", "") for r in writes]
     if writes:
         names = [((getattr(r, "url", "") or "").split("?")[0].rsplit("/", 1)[-1]) for r in writes]
@@ -2603,23 +2749,22 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
         try:
             container = page.query_selector(container_selector)
             if container:
-                for btn_sel in (
-                    "button[type='submit']", "input[type='submit']",
-                    "button:not([type])",
-                ):
-                    btn = container.query_selector(btn_sel)
-                    if btn and btn.is_visible():
-                        full_sel = f"{container_selector} {btn_sel}"
-                        _log("Action", f"click container-bound SUBMIT -> {full_sel}")
-                        if ctx.last_state_hash:
-                            site_map.mark_element_interacted(ctx.last_state_hash, full_sel)
-                        btn.click()
-                        try:
-                            page.wait_for_load_state("networkidle", timeout=5000)
-                        except Exception:
-                            pass
-                        _record_submit_write_effect(ctx)
-                        return True
+                btn, label, idx, total = _pick_rotating_form_action(
+                    ctx, container, f"{_rotation_route_key(ctx)}|{container_selector}"
+                )
+                if btn:
+                    full_sel = f"{container_selector} [{label}]"
+                    _log("Action", f"click container-bound SUBMIT -> {full_sel}"
+                                   + (f" (action {idx + 1}/{total})" if total > 1 else ""))
+                    if ctx.last_state_hash:
+                        site_map.mark_element_interacted(ctx.last_state_hash, full_sel)
+                    btn.click()
+                    try:
+                        _settle(page, 5000)
+                    except Exception:
+                        pass
+                    _record_submit_write_effect(ctx)
+                    return True
         except Exception:
             pass
         # Fall through to global search if container search failed
@@ -2638,22 +2783,22 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
                 if _parent_form:
                     _form_handle = _filled_el.evaluate_handle("el => el.closest('form')")
                     if _form_handle:
-                        for btn_sel in (
-                            "button[type='submit']", "input[type='submit']",
-                            "button:not([type])",
-                        ):
-                            btn = _form_handle.as_element().query_selector(btn_sel)
-                            if btn and btn.is_visible():
-                                _log("Action", f"click form-context SUBMIT -> {_last_filled} >> {btn_sel}")
-                                if ctx.last_state_hash:
-                                    site_map.mark_element_interacted(ctx.last_state_hash, f"form-of({_last_filled}) {btn_sel}")
-                                btn.click()
-                                try:
-                                    page.wait_for_load_state("networkidle", timeout=5000)
-                                except Exception:
-                                    pass
-                                _record_submit_write_effect(ctx)
-                                return True
+                        btn, label, idx, total = _pick_rotating_form_action(
+                            ctx, _form_handle.as_element(), _rotation_route_key(ctx)
+                        )
+                        if btn:
+                            _log("Action", f"click form-context SUBMIT -> {_last_filled} >> [{label}]"
+                                           + (f" (action {idx + 1}/{total})" if total > 1 else ""))
+                            if ctx.last_state_hash:
+                                site_map.mark_element_interacted(
+                                    ctx.last_state_hash, f"form-of({_last_filled}) [{label}]")
+                            btn.click()
+                            try:
+                                _settle(page, 5000)
+                            except Exception:
+                                pass
+                            _record_submit_write_effect(ctx)
+                            return True
                         # No standard submit control — try a JS/onclick commit button
                         # inside the form (parabank <input type="button" value="Send…">).
                         _commit_btn = _pick_form_commit_button(_form_handle.as_element())
@@ -2663,7 +2808,7 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
                                 site_map.mark_element_interacted(ctx.last_state_hash, f"form-of({_last_filled}) commit")
                             _commit_btn.click()
                             try:
-                                page.wait_for_load_state("networkidle", timeout=5000)
+                                _settle(page, 5000)
                             except Exception:
                                 pass
                             _record_submit_write_effect(ctx)
@@ -2682,7 +2827,26 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
         candidate for candidate in candidates
         if _is_explicit_submit_candidate(candidate)
     ]
-    submit_match = ctx.matcher.best_match(explicit_submit_candidates, semantic_targets=["SUBMIT"])
+    match_target = "SUBMIT"
+    if not explicit_submit_candidates:
+        # Nothing on this page commits a record. Before giving up, look for a
+        # control that produces an artifact instead — an export, a generated
+        # report. Strictly a fallback: where a real Save exists it has already
+        # been chosen above, so this cannot steal the submit slot from it.
+        explicit_submit_candidates = [
+            candidate for candidate in candidates
+            if _is_artifact_producing_candidate(candidate)
+        ]
+        if explicit_submit_candidates:
+            # Scored as EXPORT, not SUBMIT. Under SUBMIT these candidates match
+            # none of its hints and, being often anchors, take the -2 link
+            # penalty, so best_match returned None every time — measured at 15
+            # fallbacks and 0 clicks in a 30-minute agilefant run, after which
+            # the flow fell through to clicking the first button on the page.
+            match_target = "EXPORT"
+            _log("Action", f"no commit control here — trying {len(explicit_submit_candidates)} "
+                           f"artifact-producing control(s) (export/report)")
+    submit_match = ctx.matcher.best_match(explicit_submit_candidates, semantic_targets=[match_target])
     if submit_match:
         _log("Action", f"click SUBMIT -> {submit_match.selector} (score={submit_match.score})")
         if ctx.last_state_hash:
@@ -2752,27 +2916,34 @@ def _submit_form(ctx: AgentContext, state: Dict[str, Any],
         _record_submit_write_effect(ctx, from_result=result)
         return result.success
 
-    # Fallback: direct Playwright query for standard submit buttons
+    # Fallback: direct Playwright query for standard submit buttons.
+    # Page-scoped rather than form-scoped, so it rotates too — this is the path
+    # that fires when the page has no <form> around its controls, and it was
+    # equally stuck on whichever button happened to come first in the document.
     if hasattr(ctx.runtime.browser, 'page'):
         page = ctx.runtime.browser.page
-        for btn_sel in ("button[type='submit']", "input[type='submit']", "button:not([type])"):
-            try:
-                btn = page.query_selector(btn_sel)
-                if btn and btn.is_visible():
-                    label = str(btn.inner_text() or "").strip().lower()
-                    if any(hint in label for hint in ("toggle navigation", "cancel", "back", "close", "delete", "remove")):
-                        continue
-                    _log("Action", f"click SUBMIT (Playwright fallback) -> {btn_sel}")
-                    if ctx.last_state_hash:
-                        site_map.mark_element_interacted(ctx.last_state_hash, btn_sel)
-                    btn.click()
-                    try:
-                        page.wait_for_load_state("networkidle", timeout=5000)
-                    except Exception:
-                        pass
-                    return True
-            except Exception:
-                pass
+        try:
+            btn, label, idx, total = _pick_rotating_form_action(
+                ctx, page, f"page|{_rotation_route_key(ctx)}"
+            )
+            if btn:
+                _log("Action", f"click SUBMIT (Playwright fallback) -> [{label}]"
+                               + (f" (action {idx + 1}/{total})" if total > 1 else ""))
+                if ctx.last_state_hash:
+                    site_map.mark_element_interacted(ctx.last_state_hash, f"page [{label}]")
+                btn.click()
+                try:
+                    _settle(page, 5000)
+                except Exception:
+                    pass
+                # Was missing: this path returned without evaluating the submit,
+                # so its clicks never reached the write-effect gate and never
+                # appeared in the funnel as `submitted`. Five such clicks in a
+                # 464-step round were invisible to every downstream check.
+                _record_submit_write_effect(ctx)
+                return True
+        except Exception:
+            pass
 
     # Fallback: look for any button/submit in perception
     perception = ctx.perceptor.perceive(state)
@@ -2891,6 +3062,113 @@ _COMMIT_BTN_NEGATIVE = (
 )
 
 
+_FORM_ACTION_SELECTORS = ("button[type='submit']", "input[type='submit']", "button:not([type])")
+
+
+def _rotation_route_key(ctx: AgentContext) -> str:
+    """Route the rotation counter is scoped to. Falls back to a constant so a
+    driver without a live page still rotates rather than freezing on button 0."""
+    try:
+        from core import workflow_funnel as _wf
+
+        return _wf._route_of(str(ctx.runtime.browser.page.url or ""))
+    except Exception:
+        return "?"
+
+
+def _form_action_buttons(form_element: Any) -> List[Any]:
+    """Every visible control in this form that commits it, in DOM order.
+
+    The submit paths used to resolve a form's button with `query_selector`, which
+    returns the FIRST match — so a form offering several actions only ever had
+    one of them pressed, on every visit, for the whole run, with no mechanism
+    that could reach the others. Agilefant's timesheet form is the clean example:
+    an `input[type=submit]` renders the report and `#generateTree_generateExcel`
+    exports it, and across three rounds the export button was perceived 31, 39
+    and 54 times and clicked zero times.
+
+    Measured payoff on that form, however, is zero. A causal replay
+    (scripts/verify_form_action_rotation.py) confirms rotation reaches the button
+    and that it downloads a real agilefantTimesheet.xls — and then that the
+    export adds +0 statements, because it re-runs the path the report button
+    already covered (+18). It was also agilefant's only multi-action form. So
+    this closes a structural hole in how forms are driven; it is not, on the
+    evidence so far, a coverage win. Do not cite it as one.
+
+    Destructive and abort controls are excluded: rotating onto a Cancel or Delete
+    would throw the filled form away, or worse.
+    """
+    out: List[Any] = []
+    for sel in _FORM_ACTION_SELECTORS:
+        try:
+            found = form_element.query_selector_all(sel) or []
+        except Exception:
+            continue
+        for btn in found:
+            try:
+                if not btn.is_visible():
+                    continue
+                blob = " ".join([
+                    str(btn.get_attribute("value") or ""),
+                    str(btn.inner_text() or ""),
+                    str(btn.get_attribute("aria-label") or ""),
+                    str(btn.get_attribute("id") or ""),
+                    str(btn.get_attribute("name") or ""),
+                ]).lower()
+            except Exception:
+                continue
+            if any(n in blob for n in _COMMIT_BTN_NEGATIVE):
+                continue
+            if any(prev is btn for prev in out):
+                continue                    # the selectors overlap
+            out.append(btn)
+    return out
+
+
+def _describe_action_button(btn: Any) -> str:
+    for attr in ("id", "name", "value"):
+        try:
+            text = str(btn.get_attribute(attr) or "").strip()
+        except Exception:
+            text = ""
+        if text:
+            return text[:40]
+    try:
+        return (str(btn.inner_text() or "").strip() or "?")[:40]
+    except Exception:
+        return "?"
+
+
+def _pick_rotating_form_action(ctx: AgentContext, form_element: Any, route_key: str):
+    """Choose which of the form's action buttons to press this time.
+
+    Index 0 on first contact, so single-action forms and the common case are
+    untouched, and the primary Save is still what a form sees first. Each
+    subsequent submit of the same form advances one place, so a form with three
+    actions has exercised all three by its third visit. These pages are revisited
+    8-39 times a run, so the rotation completes many times over.
+
+    Returns (element, label, index, total) or (None, "", 0, 0).
+    """
+    if str(os.environ.get("DISABLE_FORM_ACTION_ROTATION", "")).strip().lower() in {"1", "true", "yes"}:
+        buttons = _form_action_buttons(form_element)
+        return (buttons[0], _describe_action_button(buttons[0]), 0, len(buttons)) if buttons else (None, "", 0, 0)
+
+    buttons = _form_action_buttons(form_element)
+    if not buttons:
+        return None, "", 0, 0
+    # Keyed by route plus the shape of the button set, so two different forms on
+    # one page rotate independently and a re-rendered form keeps its place.
+    key = f"{route_key}|{len(buttons)}|{_describe_action_button(buttons[0])}"
+    state = getattr(ctx, "_form_action_rotation", None)
+    if not isinstance(state, dict):
+        state = {}
+        ctx._form_action_rotation = state
+    idx = int(state.get(key, 0)) % len(buttons)
+    state[key] = idx + 1
+    return buttons[idx], _describe_action_button(buttons[idx]), idx, len(buttons)
+
+
 def _pick_form_commit_button(form_element: Any) -> Any:
     """Within a <form>, find a commit button that the strict submit selectors miss —
     a JS/onclick <input type="button">, <button type="button">, image submit, or a
@@ -2961,6 +3239,45 @@ def _is_explicit_submit_candidate(candidate: Dict[str, str]) -> bool:
     if tag == "a" and any(hint in text_blob for hint in ("submit", "save", "confirm", "done", "next")):
         return True
     return False
+
+
+# Verbs for controls whose outcome is a produced artifact rather than a saved
+# record. They are NOT in positive_hints above, because on a form that also has
+# a Save they must never win the submit slot.
+_ARTIFACT_VERB_HINTS = ("export", "download", "generate", "report", "timesheet")
+
+
+def _is_artifact_producing_candidate(candidate: Dict[str, str]) -> bool:
+    """A control that yields a file or a rendered report, not a saved record.
+
+    These sit in a blind spot. `_is_explicit_submit_candidate` asks whether the
+    text looks like a commit — submit, save, create, update — so a button reading
+    `action:generateExcel` matches nothing and never becomes a candidate at all.
+    Measured across three agilefant rounds, `#generateTree_generateExcel` was
+    perceived 31/39/54 times and clicked exactly 0 times, while the code behind
+    it (ExportIterationBusinessImpl, 276 statements) stayed at 1%.
+
+    Used only as a fallback, after the conventional submit search comes up empty,
+    so on any form that has a real Save this changes nothing.
+    """
+    tag = str(candidate.get("tag") or "").strip().lower()
+    input_type = str(candidate.get("type") or "").strip().lower()
+    if tag not in {"button", "a", "input"}:
+        return False
+    if tag == "input" and input_type not in {"submit", "button", "image"}:
+        return False
+    text_blob = " ".join([
+        str(candidate.get("text") or ""),
+        str(candidate.get("value") or ""),
+        str(candidate.get("aria_label") or ""),
+        str(candidate.get("name") or ""),
+        str(candidate.get("id") or ""),
+    ]).lower()
+    # "print" is left out on purpose: window.print() opens a modal the driver
+    # cannot dismiss, which costs the rest of the step budget.
+    if "print" in text_blob:
+        return False
+    return any(hint in text_blob for hint in _ARTIFACT_VERB_HINTS)
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from core.logging import _log, _think
+from core.page_settle import settle as _settle
 
 if TYPE_CHECKING:
     from core.llm_service import LLMFormService
@@ -345,7 +346,7 @@ def execute_cot_mutations(
             try:
                 if hasattr(browser, 'page'):
                     browser.page.reload()
-                    browser.page.wait_for_load_state("networkidle", timeout=5000)
+                    _settle(browser.page, 5000)
                 else:
                     browser.execute(ActionCommand(
                         goal_id="cot_backtrack", action_name="navigate",
@@ -381,7 +382,7 @@ def _submit_cot_form(ctx: "AgentContext") -> None:
                     params={"selector": sel},
                 ))
                 try:
-                    page.wait_for_load_state("networkidle", timeout=5000)
+                    _settle(page, 5000)
                 except Exception:
                     pass
                 return
@@ -391,6 +392,6 @@ def _submit_cot_form(ctx: "AgentContext") -> None:
     # Fallback: press Enter
     try:
         page.keyboard.press("Enter")
-        page.wait_for_load_state("networkidle", timeout=5000)
+        _settle(page, 5000)
     except Exception:
         pass

@@ -2,6 +2,16 @@
 
 This folder contains a Python-first Domain Layer for agent planning logic.
 
+### Installation
+
+```bash
+./setup_env.sh --venv      # Python deps + Chromium, then verify
+python check_env.py        # re-check the environment any time
+```
+
+See [INSTALL.md](INSTALL.md) for prerequisites (Docker, API keys, the AUT
+images) and troubleshooting.
+
 ### Domain entities
 
 - `Resource`: typed resource with `type`, `value`, and lifecycle `status`.

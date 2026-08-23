@@ -1,0 +1,38 @@
+# Candidate TEMAC/WebRLED AUT compose.
+# This starts Cypress Real World App from the local OCI image archive and
+# exposes its backend Istanbul payload through a lightweight /coverage/object
+# adapter so the existing collector can reuse the standard contract.
+services:
+  realworld:
+    container_name: agentoccam-realworld-candidate-3203
+    image: realworld:latest
+    restart: unless-stopped
+    command:
+      - sh
+      - -lc
+      - >-
+        node /usr/local/coverage/istanbul_proxy_adapter.js &
+        cd /usr/local/realworld &&
+        yarn db:seed:dev &&
+        NODE_ENV=development npx concurrently
+        "vite --host 0.0.0.0 --port ${PORT:-3203}"
+        "yarn start:api"
+    ports:
+      - "3203:3203"
+      - "3217:3217"
+      - "3210:6969"
+    volumes:
+      - ../istanbul_proxy_adapter.js:/usr/local/coverage/istanbul_proxy_adapter.js:ro
+    environment:
+      PORT: "3203"
+      VITE_BACKEND_PORT: "3217"
+      CYPRESS_COVERAGE: "true"
+      ADAPTER_PORT: "6969"
+      UPSTREAM_COVERAGE_URL: "http://127.0.0.1:3217/__coverage__"
+      UPSTREAM_RESET_URL: "http://127.0.0.1:3217/testData/seed"
+      UPSTREAM_RESET_METHOD: "POST"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3203 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60

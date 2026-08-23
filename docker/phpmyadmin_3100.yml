@@ -1,0 +1,33 @@
+services:
+  phpmyadmin_3100:
+    build:
+      context: ./phpmyadmin
+      dockerfile: Dockerfile
+    image: phpmyadmin-with-coverage
+    ports:
+      - "3100:80"
+      - "3101:8081"   # Coverage adapter (Istanbul-compatible API)
+    environment:
+      - PMA_HOST=mysql
+      - PMA_PORT=3306
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+  mysql:
+    image: mysql:8.0
+    environment:
+      - MYSQL_ROOT_PASSWORD=rootpass
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s

@@ -392,13 +392,35 @@ def _cooldown_exhausted_stuck_form(ctx: AgentContext, p: Perception, *, reason: 
     )
 
 
+def _aut_specific_recipes_enabled() -> bool:
+    """AUT-named recipes are OFF by default.
+
+    Hand-written per-application recipes measure the author's knowledge of that
+    application, not the agent's ability to explore an unfamiliar one, so any
+    coverage they produce is not comparable to a general-purpose baseline. The
+    generic replacement for this particular recipe is `graphic_region_select`
+    in strategies/exploration.py, which reaches selectable graphic grids
+    (timelines, calendars, gantt charts) structurally and names no AUT.
+
+    Set ENABLE_AUT_SPECIFIC_RECIPES=1 only to measure the gap between the
+    generic path and a hand-written one; never for a reported baseline.
+    """
+    return str(os.environ.get("ENABLE_AUT_SPECIFIC_RECIPES", "0")).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> bool:
     """Complete Gadael's account request wizard with its real field names.
+
+    DISABLED BY DEFAULT — see _aut_specific_recipes_enabled(). Kept only as the
+    measurable upper bound for the ablation that separates "the environment was
+    fixed" from "a human wrote the interaction down".
 
     This is a domain recipe, not a coverage shortcut: it uses visible controls
     on the current page and records normal interactions, but avoids LLM guesses
     such as requestType/startDate that do not exist in Gadael's Angular form.
     """
+    if not _aut_specific_recipes_enabled():
+        return False
     if getattr(ctx, "aut_name", "") != "gadael":
         return False
     url = str(getattr(p, "url", "") or "")
@@ -466,24 +488,60 @@ def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> boo
             _log("GadaelRecipe", f"datepicker ng-model set failed: {exc}")
         _log("GadaelRecipe", f"datepicker ng-model set on {date_set} field(s)")
 
-        # Pick the first visible entitlement/quantity button, avoiding AM/PM
-        # and header sort buttons. This selects an actual leave balance row.
+        # Select the actual working periods on the teleperiod timeline.
+        #
+        # The four date/hour inputs only set selection.begin/end, i.e. the
+        # timeline's VIEW RANGE. The request's periods (selection.periods ->
+        # request.events, which saveAbsence() reads) are produced solely by the
+        # <tp-period-picker> D3 widget: each `rect.workingtime-item` binds
+        # `click: selection.setDate(getPointerDate(this))`, so the first click
+        # sets the period start and the second the end. There is no form control
+        # for this, which is why the wizard was reached ~150x/run and never
+        # submitted -- without periods, createDistribution() throws on
+        # `periods.length` and nothing is ever POSTed.
+        #
+        # Previously this block clicked `table tbody button`, believing those
+        # were entitlement rows. At this point in the flow they are the
+        # AngularStrap TIMEPICKER's hour/minute buttons, so it clicked an hour
+        # (and silently rewrote the end time), never a leave right.
+        periods = 0
         try:
-            buttons = page.query_selector_all("table tbody button")
-            for btn in buttons:
-                try:
-                    text = str(btn.inner_text() or "").strip()
-                    if not text or text.upper() in {"AM", "PM"}:
-                        continue
-                    if btn.is_visible():
-                        btn.click()
-                        if ctx.last_state_hash:
-                            ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, "table tbody button")
-                        break
-                except Exception:
-                    continue
-        except Exception:
-            pass
+            items = page.evaluate(
+                """() => [...document.querySelectorAll('rect.workingtime.workingtime-item')]
+                    .map(r => { const b = r.getBoundingClientRect();
+                                return {x: b.x, y: b.y, w: b.width, h: b.height}; })
+                    .filter(o => o.h > 10 && o.w > 0)
+                    .sort((a, b) => a.x - b.x)"""
+            ) or []
+            if len(items) >= 2:
+                first, last = items[0], items[min(2, len(items) - 1)]
+                # Click near the top of the first block (period start) and near
+                # the bottom of a later block (period end); y position selects
+                # the hour within the day.
+                page.mouse.click(first["x"] + first["w"] / 2, first["y"] + 4)
+                page.wait_for_timeout(900)
+                page.mouse.click(last["x"] + last["w"] / 2, last["y"] + last["h"] - 4)
+                page.wait_for_timeout(1200)
+                periods = int(page.evaluate(
+                    """() => {
+  for (const c of document.querySelectorAll('#adbsenceBeginDate,tp-period-picker,[tp-teleperiod],button')) {
+    try { const s = angular.element(c).scope();
+          if (s && s.selection && s.selection.periods) return s.selection.periods.length; } catch (e) {}
+  }
+  return 0;
+}"""
+                ) or 0)
+                if ctx.last_state_hash:
+                    ctx.runtime.site_map.mark_element_interacted(
+                        ctx.last_state_hash, "rect.workingtime-item"
+                    )
+        except Exception as exc:
+            _log("GadaelRecipe", f"timeline period selection failed: {exc}")
+        _log("GadaelRecipe", f"timeline periods selected: {periods}")
+        if not periods:
+            # Without periods the wizard cannot produce a request; stop here so
+            # the step registers as a failure and the repair strategies engage.
+            return False
 
         clicked = False
         for selector in (
@@ -515,21 +573,43 @@ def _handle_gadael_account_request_form(ctx: AgentContext, p: Perception) -> boo
         # request and drives the server-side rights / distribution / consumption
         # logic. The recipe must click Save itself — left to the generic agent it
         # clicked 'Cancel' first and abandoned the request. Never click Cancel.
+        #
+        # Do NOT touch the quantity inputs: initializeDistribution() has already
+        # auto-distributed the selected duration across the rights, and writing
+        # our own number makes the total mismatch, flipping distribution.completed
+        # back to false and re-disabling Save.
         try:
             for selector in ("button:has-text('Save')", "button:has-text('Confirm')"):
                 btn = page.query_selector(selector)
                 if btn and btn.is_visible():
+                    if btn.is_disabled():
+                        _log("GadaelRecipe", f"{selector} is disabled (distribution incomplete)")
+                        return False
                     btn.click()
                     if ctx.last_state_hash:
                         ctx.runtime.site_map.mark_element_interacted(ctx.last_state_hash, selector)
-                    _log("GadaelRecipe", f"Committed absence request via {selector}")
-                    try:
-                        page.wait_for_timeout(800)
-                    except Exception:
-                        pass
                     break
+            else:
+                _log("GadaelRecipe", "no visible Save button on the summary step")
+                return False
         except Exception as exc:
             _log("GadaelRecipe", f"absence request save step failed: {exc}")
+            return False
+
+        # Verify the request was actually created instead of assuming it. The
+        # old code logged "Committed" and returned True the moment the click did
+        # not raise; because the recipe then reported success, `stall` stayed 0
+        # and every repair path (WidgetTeacher, LLM rescue, supervisor) stayed
+        # silent while the request had in fact never been POSTed. A successful
+        # save leaves the wizard for the request list.
+        try:
+            page.wait_for_function(
+                "() => !location.hash.includes('absence-edit')", timeout=8000
+            )
+        except Exception:
+            _log("GadaelRecipe", "Save clicked but the wizard did not commit (no request created)")
+            return False
+        _log("GadaelRecipe", "Committed absence request (verified: left the wizard)")
         return True
     except Exception as exc:
         _log("GadaelRecipe", f"Account absence request recipe failed: {exc}")

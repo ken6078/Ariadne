@@ -1,0 +1,49 @@
+version: '3.8'
+
+# Test override for docker-compose.yaml
+# Usage: docker-compose -f docker-compose.yaml -f docker-compose.test.yaml up
+
+services:
+  aiguide-faveo:
+    environment:
+      APP_DEBUG: "false"
+      BROADCAST_DRIVER: "log"
+      CACHE_DRIVER: "array"
+      QUEUE_CONNECTION: "sync"
+      MAINTENANCE_MODE: "false"
+    volumes:
+      - ./logs/test-faveo:/var/log/apache2
+      - ./logs/test-faveo-app:/var/www/html/storage/logs
+    ports:
+      - "8001:80"
+
+  mysql:
+    environment:
+      MYSQL_ROOT_PASSWORD: "testroot"
+      MYSQL_LOG_CONSOLE: "false"
+    volumes:
+      - mysql_data_test:/var/lib/mysql
+
+  aiguide-auditor:
+    environment:
+      DEBUG: "false"
+      PYTHONUNBUFFERED: "1"
+      FAVEO_URL: "http://aiguide-faveo"
+      PLAYWRIGHT_TIMEOUT_MS: "5000"
+      PLAYWRIGHT_HEADLESS: "true"
+    volumes:
+      - .:/workspace
+      - ./logs/test-auditor:/workspace/log_files
+    command: |
+      bash -c "
+        pip install -q -r requirements.txt &&
+        python -m unittest discover -s tests -p 'test_playwright_auditor*.py' -v
+      "
+
+volumes:
+  mysql_data_test:
+    driver: local
+
+networks:
+  aiguide-network:
+    driver: bridge

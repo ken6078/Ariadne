@@ -1,0 +1,11 @@
+services:
+  timeoff_management_with_coverage_3001:
+    image: ntutselab/timeoff_management_with_coverage
+    ports:
+      - "3001:3000"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "-S", "-O", "/dev/null", "http://localhost:3000/login/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 280s

@@ -53,6 +53,7 @@ _STRICT_VERIFY_URL_HINTS = (
 # ---------------------------------------------------------------------------
 
 import re as _re
+from core.page_settle import settle as _settle
 
 # Generic patterns that identify registration links (case-insensitive)
 _REGISTER_LINK_PATTERNS = _re.compile(
@@ -565,7 +566,7 @@ def _recover_from_dead_end(ctx: AgentContext) -> str:
     if hasattr(browser, 'page'):
         try:
             browser.page.go_back()
-            browser.page.wait_for_load_state("networkidle", timeout=5000)
+            _settle(browser.page, 5000)
             _log("DeadEnd", "Recovered via browser back")
             return "CONTINUE"
         except Exception:

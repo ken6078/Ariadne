@@ -12,13 +12,16 @@ AUT-specific selector knowledge.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
 from core.logging import _log, _think
+from core.page_settle import settle as _settle
 
 if TYPE_CHECKING:
     from main import AgentContext
@@ -65,77 +68,105 @@ _SUBMIT_HEURISTICS = [
 ]
 
 
+_LOGIN_PROFILES_CACHE: Dict[str, Any] = {}
+
+
+def _login_profiles() -> Dict[str, Any]:
+    """Per-AUT login bootstrap data, loaded from config/aut_login_profiles.json.
+
+    Where an application's sign-in page lives is deployment knowledge, not agent
+    behaviour — the same category as the credentials. Keeping it as data means
+    the exploration code branches on no application name, and the full set of
+    per-AUT assumptions is auditable in one file instead of scattered through
+    the strategies. A missing file or unknown AUT simply falls back to the
+    generic path lists.
+    """
+    if _LOGIN_PROFILES_CACHE:
+        return _LOGIN_PROFILES_CACHE
+    path = os.environ.get("AUT_LOGIN_PROFILES", "").strip()
+    candidate = Path(path) if path else Path(__file__).resolve().parent.parent / "config" / "aut_login_profiles.json"
+    data: Dict[str, Any] = {}
+    try:
+        if candidate.is_file():
+            loaded = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = {k: v for k, v in loaded.items() if isinstance(v, dict)}
+    except Exception:
+        data = {}
+    _LOGIN_PROFILES_CACHE.update({"_": data})
+    return _LOGIN_PROFILES_CACHE
+
+
+def _api_login_spec(aut_name: str, strategy: str) -> Dict[str, Any]:
+    """This AUT's declared API-login spec, if it uses the given strategy.
+
+    Some applications sign in over JSON rather than by posting a form, and the
+    browser must go through that endpoint for the session cookie to be real.
+    Which endpoint, and how to tell success, is deployment knowledge — declared
+    in config/aut_login_profiles.json under `api_login` so the code selects on a
+    STRATEGY ("outcome_flag", "verify_username") instead of an application name.
+    """
+    profile = (_login_profiles().get("_") or {}).get(str(aut_name or "").strip().lower())
+    if not isinstance(profile, dict):
+        return {}
+    spec = profile.get("api_login")
+    if not isinstance(spec, dict):
+        return {}
+    if str(spec.get("strategy") or "").strip().lower() != strategy:
+        return {}
+    return spec
+
+
+def _role_landing_path(aut_name: str, role: str) -> str:
+    """Declared landing route for a role after a role switch, or "" for none."""
+    profile = (_login_profiles().get("_") or {}).get(str(aut_name or "").strip().lower())
+    if not isinstance(profile, dict):
+        return ""
+    landings = profile.get("role_landing_paths")
+    if not isinstance(landings, dict):
+        return ""
+    role_l = str(role or "").strip().lower()
+    value = landings.get(role_l) or landings.get("*")
+    return str(value) if isinstance(value, str) else ""
+
+
+def _apply_login_profile(aut_name: str, key: str, defaults: List[str]) -> List[str]:
+    """Prefix the generic defaults with this AUT's declared paths (if any)."""
+    profile = (_login_profiles().get("_") or {}).get(str(aut_name or "").strip().lower())
+    if not isinstance(profile, dict):
+        return defaults
+    extra = profile.get(key)
+    if not isinstance(extra, list) or not extra:
+        return defaults
+    extra = [str(x) for x in extra if isinstance(x, str)]
+    if key in (profile.get("replace_defaults") or []):
+        return extra
+    return extra + [p for p in defaults if p not in set(extra)]
+
+
 def _login_paths_for_aut(aut_name: str) -> List[str]:
     paths = [
         "/login", "/login/", "/login.htm", "/signin", "/auth/login",
-        "/public/auth/login", "/keystone/signin", "/users/sign_in",
+        "/public/auth/login", "/users/sign_in",
         "/user/login", "/account/login", "/",
     ]
-    if aut_name == "gadael":
-        return ["/#/login"] + paths
-    if aut_name == "parabank":
-        return ["/index.htm", "/login.htm", "/admin.htm"] + paths
-    return paths
+    return _apply_login_profile(aut_name, "login_paths", paths)
 
 
 def _registration_paths_for_aut(aut_name: str) -> List[str]:
     paths = [
         "/register", "/register.htm", "/signup", "/auth/register",
-        "/public/auth/register", "/keystone/signup", "/users/sign_up",
+        "/public/auth/register", "/users/sign_up",
         "/user/register", "/account/register", "/create-account",
     ]
-    if aut_name == "parabank":
-        return ["/register.htm", "/register"] + paths
-    return paths
+    return _apply_login_profile(aut_name, "registration_paths", paths)
 
 
 def _protected_verify_paths_for_aut(aut_name: str) -> List[str]:
     paths = [
         "/dashboard", "/panel", "/settings", "/profile", "/me",
     ]
-    if aut_name == "4gaboards":
-        return [
-            "/settings/profile",
-            "/settings/account",
-            "/settings/preferences",
-            "/",
-        ] + paths
-    if aut_name == "gadael":
-        return [
-            "/#/admin/users",
-            "/#/admin/departments",
-            "/#/account/requests",
-        ] + paths
-    if aut_name == "parabank":
-        return [
-            "/overview.htm",
-            "/openaccount.htm",
-            "/transfer.htm",
-            "/billpay.htm",
-            "/findtrans.htm",
-            "/requestloan.htm",
-            "/updateprofile.htm",
-        ] + paths
-    if aut_name in ("keystonejs", "keystone"):
-        # KeystoneJS admin logs in over AJAX and stays on /keystone/signin, so success is
-        # only confirmable by reaching an admin-only route that does NOT bounce to signin.
-        return [
-            "/keystone/users",
-            "/keystone/posts",
-            "/keystone",
-        ] + paths
-    if aut_name == "realworld":
-        return [
-            "/",
-            "/personal",
-            "/contacts",
-            "/bankaccounts",
-            "/notifications",
-            "/user/settings",
-            "/transaction/new",
-            "/bankaccounts/new",
-        ]
-    return paths
+    return _apply_login_profile(aut_name, "protected_verify_paths", paths)
 
 
 def _auth_success_requires_protected_evidence(aut_name: str, url: str) -> bool:
@@ -147,7 +178,8 @@ def _auth_success_requires_protected_evidence(aut_name: str, url: str) -> bool:
         return True
     if re.search(r"(?:^|/|#)(login|signin|register|signup)(?:[/?#.]|$)", norm_url):
         return True
-    return str(aut_name or "").strip().lower() in {"4gaboards"}
+    profile = (_login_profiles().get("_") or {}).get(str(aut_name or "").strip().lower())
+    return bool(isinstance(profile, dict) and profile.get("requires_protected_evidence"))
 
 
 def _looks_like_login_route(url: str) -> bool:
@@ -673,28 +705,34 @@ def generic_login(ctx: "AgentContext", username: str, password: str,
         except Exception:
             pass
 
-    if getattr(ctx, "aut_name", "") == "gadael":
-        _gadael_url = _try_gadael_rest_browser_login(
-            ctx,
-            pw_page,
-            username,
-            password,
-            browser=browser,
-            preferred_landing=f"{ctx.aut_url.rstrip('/')}/#/admin/users",
-        )
-        if _gadael_url:
-            return _record_success(_gadael_url, "blackbox_login_gadael_rest")
+    # API sign-in, when the AUT declares one. Both helpers self-select on the
+    # declared strategy, so neither the call site nor the helper names an
+    # application; an AUT with no api_login entry falls straight through to the
+    # ordinary form-filling path below.
+    _landing = str(
+        (_api_login_spec(getattr(ctx, "aut_name", ""), "outcome_flag") or {}).get("preferred_landing")
+        or ""
+    )
+    _api_url = _try_gadael_rest_browser_login(
+        ctx,
+        pw_page,
+        username,
+        password,
+        browser=browser,
+        preferred_landing=f"{ctx.aut_url.rstrip('/')}{_landing}" if _landing else "",
+    )
+    if _api_url:
+        return _record_success(_api_url, "blackbox_login_api_outcome_flag")
 
-    if getattr(ctx, "aut_name", "") == "realworld":
-        _realworld_url = _try_realworld_browser_api_login(
-            ctx,
-            pw_page,
-            username,
-            password,
-            browser=browser,
-        )
-        if _realworld_url:
-            return _record_success(_realworld_url, "blackbox_login_realworld_api")
+    _api_url = _try_realworld_browser_api_login(
+        ctx,
+        pw_page,
+        username,
+        password,
+        browser=browser,
+    )
+    if _api_url:
+        return _record_success(_api_url, "blackbox_login_api_verify_username")
 
     # Check if current page has login fields (skip if on register/signup page)
     import re as _re
@@ -762,7 +800,7 @@ def generic_login(ctx: "AgentContext", username: str, password: str,
             if callable(waiter):
                 waiter(timeout_ms=3000)
             else:
-                pw_page.wait_for_load_state("networkidle", timeout=3000)
+                _settle(pw_page, 3000)
         except Exception:
             pass
     except Exception:
@@ -963,7 +1001,7 @@ def _page_goto_ready(page, browser, url: str, timeout_ms: int = 10000) -> None:
         if callable(waiter):
             waiter(timeout_ms=min(3000, timeout_ms))
         else:
-            page.wait_for_load_state("networkidle", timeout=min(3000, timeout_ms))
+            _settle(page, min(3000, timeout_ms))
     except Exception:
         pass
 
@@ -1023,7 +1061,17 @@ def _try_realworld_browser_api_login(
     *,
     browser=None,
 ) -> str:
-    if getattr(ctx, "aut_name", "") != "realworld" or page is None:
+    # Selected by the declared strategy, not the application name: this covers
+    # any deployment whose API sign-in is confirmed by re-reading the logged-in
+    # username from a verify endpoint, and whose backend may sit on a separate
+    # origin from the UI.
+    spec = _api_login_spec(getattr(ctx, "aut_name", ""), "verify_username")
+    if not spec or page is None:
+        return ""
+
+    login_path = str(spec.get("login_path") or "")
+    verify_path = str(spec.get("verify_path") or "")
+    if not login_path or not verify_path:
         return ""
 
     aut_url = str(getattr(ctx, "aut_url", "") or "")
@@ -1033,11 +1081,15 @@ def _try_realworld_browser_api_login(
         aut_origin = f"{aut_origin_parts.scheme}://{aut_origin_parts.netloc}"
 
     aut_host = os.environ.get("AUT_HOST", "localhost").strip() or "localhost"
-    backend_port = os.environ.get("REALWORLD_BACKEND_PORT", "3217").strip() or "3217"
+    backend_env = str(spec.get("backend_url_env") or "")
+    port_env = str(spec.get("backend_port_env") or "")
+    backend_port = (
+        os.environ.get(port_env, "").strip() if port_env else ""
+    ) or str(spec.get("backend_port") or "").strip()
     backend_candidates: List[str] = []
     for candidate in (
-        os.environ.get("REALWORLD_BACKEND_URL", "").strip(),
-        f"http://{aut_host}:{backend_port}",
+        os.environ.get(backend_env, "").strip() if backend_env else "",
+        f"http://{aut_host}:{backend_port}" if backend_port else "",
         aut_origin,
         "",
     ):
@@ -1050,12 +1102,12 @@ def _try_realworld_browser_api_login(
 
     try:
         result = page.evaluate(
-            """async ({backendCandidates, username, password}) => {
+            """async ({backendCandidates, username, password, loginPath, verifyPath}) => {
                 let lastError = "";
                 for (const base of backendCandidates) {
                     try {
-                        const loginUrl = `${base}/login`;
-                        const verifyUrl = `${base}/checkAuth`;
+                        const loginUrl = `${base}${loginPath}`;
+                        const verifyUrl = `${base}${verifyPath}`;
                         const loginResp = await fetch(loginUrl, {
                             method: 'POST',
                             headers: {'Content-Type': 'application/json'},
@@ -1101,10 +1153,12 @@ def _try_realworld_browser_api_login(
                 "backendCandidates": backend_candidates,
                 "username": username,
                 "password": password,
+                "loginPath": login_path,
+                "verifyPath": verify_path,
             },
         )
     except Exception as exc:
-        _log("P50-Login", f"RealWorld browser API login threw: {exc}")
+        _log("P50-Login", f"API browser login (verify_username) threw: {exc}")
         return ""
 
     if not isinstance(result, dict) or not result.get("ok"):
@@ -1168,35 +1222,38 @@ def _try_gadael_rest_browser_login(
     browser=None,
     preferred_landing: str = "",
 ) -> str:
-    if getattr(ctx, "aut_name", "") != "gadael" or page is None:
+    # Selected by the AUT's declared api_login.strategy, not by its name: any
+    # deployment whose sign-in is a JSON endpoint returning a success flag can
+    # declare this in config/aut_login_profiles.json without touching the code.
+    spec = _api_login_spec(getattr(ctx, "aut_name", ""), "outcome_flag")
+    if not spec or page is None:
         return ""
 
     aut_root = str(getattr(ctx, "aut_url", "") or "").rstrip("/")
     if not aut_root:
         return ""
 
-    verify_candidates = [
-        "/rest/admin/users",
-        "/rest/admin/departments",
-        "/rest/account/requests",
-        "/rest/account/personal",
-        # Manager-only users (isAccount=False department approvers) 404 on every
-        # admin/account probe above, which mislabelled a SUCCESSFUL manager login
-        # as failed and blocked the cross-role approval switch.
-        "/rest/manager/waitingrequests",
-    ]
+    verify_candidates = [str(x) for x in (spec.get("verify_paths") or []) if isinstance(x, str)]
+    if not verify_candidates:
+        return ""
+    logout_path = str(spec.get("logout_path") or "")
+    login_path = str(spec.get("login_path") or "")
+    if not login_path:
+        return ""
 
     try:
         result = page.evaluate(
-            """async ({username, password, verifyCandidates}) => {
+            """async ({username, password, verifyCandidates, logoutPath, loginPath}) => {
                 let lastError = "";
                 try {
-                    // Gadael rejects formlogin while a session is already active
-                    // ("Access denied for logged in users" -> HTTP 500). When switching
-                    // roles (e.g. admin -> account) the browser still carries the previous
-                    // role's session cookie, so clear it first.
-                    try { await fetch('/rest/logout', {credentials: 'include'}); } catch (e) {}
-                    const loginResp = await fetch('/rest/anonymous/formlogin', {
+                    // Some apps reject a fresh sign-in while a session is already
+                    // active (Gadael answers HTTP 500 "Access denied for logged in
+                    // users"). When switching roles the browser still carries the
+                    // previous role's cookie, so clear it first when declared.
+                    if (logoutPath) {
+                        try { await fetch(logoutPath, {credentials: 'include'}); } catch (e) {}
+                    }
+                    const loginResp = await fetch(loginPath, {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         credentials: 'include',
@@ -1233,10 +1290,12 @@ def _try_gadael_rest_browser_login(
                 "username": username,
                 "password": password,
                 "verifyCandidates": verify_candidates,
+                "logoutPath": logout_path,
+                "loginPath": login_path,
             },
         )
     except Exception as exc:
-        _log("P50-Login", f"Gadael REST browser login threw: {exc}")
+        _log("P50-Login", f"JSON-endpoint browser login threw: {exc}")
         return ""
 
     if not isinstance(result, dict) or not result.get("ok"):
@@ -1600,7 +1659,12 @@ def attempt_self_registration(ctx: "AgentContext") -> Optional[Dict[str, str]]:
                 submit.click()
                 break
         time.sleep(3)
-        pw_page.wait_for_load_state("networkidle", timeout=10000)
+        # Registration verification reads the URL next, so it must not read it
+        # mid-navigation. This used to get the extra pause via the timeout
+        # exception; settle() does not raise, so ask it whether the page
+        # actually went quiet and keep the pause when it did not.
+        if not _settle(pw_page, 10000):
+            time.sleep(3)
     except Exception:
         time.sleep(3)
 

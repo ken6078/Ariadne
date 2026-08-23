@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 from urllib.parse import urljoin
 
 from core.logging import _log
+from core.page_settle import settle as _settle
 from agent_framework import (
     ActionCommand, FormField, Perception,
 )
@@ -436,7 +437,7 @@ def _try_submit_after_combo(
         pre_url = page.url
         submit_btn.click()
         try:
-            page.wait_for_load_state("networkidle", timeout=5000)
+            _settle(page, 5000)
         except Exception:
             pass
 
@@ -449,7 +450,7 @@ def _try_submit_after_combo(
             except Exception:
                 page.go_back()
                 try:
-                    page.wait_for_load_state("networkidle", timeout=3000)
+                    _settle(page, 3000)
                 except Exception:
                     pass
     except Exception:

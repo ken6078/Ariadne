@@ -1,0 +1,8 @@
+# Optional extras — not needed for a default run.
+#
+# Install:  ./setup_env.sh --with-optional
+# Or:       pip install -r requirements-optional.txt
+
+# Alternative LLM backend, selected with LLM_PROVIDER=gemini (core/llm_service.py).
+# Requires GOOGLE_API_KEY / GEMINI_API_KEY.
+google-generativeai>=0.8

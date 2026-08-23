@@ -111,6 +111,30 @@ _ACTIONABLE_JS = r"""(maxElements) => {
             placeholder: el.getAttribute('placeholder') || '',
             href: el.href || el.getAttribute('href') || '',
             disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+            // A control that reveals navigation instead of performing it. Whole
+            // sections of an app hang off these: gadael renders its Admin menu
+            // items only once the root is clicked, so 50 of its 90 routes were
+            // unreachable and never appeared as links anywhere. Decided here
+            // because the class attribute is not otherwise exported, and the
+            // downstream rule that looks for "dropdown-toggle" was matching
+            // against the selector and the text, neither of which contains it.
+            menu_root: (function () {
+                const cls = String(el.className && el.className.baseVal !== undefined
+                    ? el.className.baseVal : (el.className || ''));
+                if (/dropdown-toggle|menu-toggle|has-dropdown|navbar-toggle|caret-toggle/i.test(cls)) {
+                    return true;
+                }
+                if (el.hasAttribute('aria-haspopup') || el.hasAttribute('data-toggle')
+                    || el.hasAttribute('bs-dropdown')) {
+                    return true;
+                }
+                // An anchor that goes nowhere but carries a disclosure caret is
+                // a menu root in every CSS framework that ships one.
+                const href = el.getAttribute('href');
+                const inert = href === null || href === '' || href === '#';
+                return Boolean(inert && el.tagName === 'A'
+                    && el.querySelector('.caret, .fa-caret-down, .chevron, svg'));
+            })(),
             bbox: {
                 x: Math.round(rect.x),
                 y: Math.round(rect.y),

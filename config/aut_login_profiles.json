@@ -1,0 +1,92 @@
+{
+  "_README": [
+    "Per-AUT LOGIN BOOTSTRAP data — environment setup, not agent behaviour.",
+    "",
+    "The agent's exploration logic must never branch on an application name. What",
+    "an unfamiliar deployment legitimately cannot guess is where its sign-in page",
+    "lives and which route proves a session is real; that is setup knowledge, the",
+    "same category as the credentials themselves, so it is declared here instead",
+    "of being compiled into strategies/blackbox_login.py.",
+    "",
+    "Every list below is a PREFIX to the generic defaults in blackbox_login.py --",
+    "an AUT absent from this file still works, it just probes the generic paths.",
+    "",
+    "  login_paths            sign-in routes to try first",
+    "  registration_paths     self-registration routes to try first",
+    "  protected_verify_paths routes that only a real session can load; used to",
+    "                         confirm login instead of trusting the login page",
+    "  requires_protected_evidence  the app leaves the user on a public-looking",
+    "                         URL after login, so a protected route must be",
+    "                         fetched before the session is believed",
+    "",
+    "Override the file location with AUT_LOGIN_PROFILES."
+  ],
+
+  "gadael": {
+    "login_paths": ["/#/login"],
+    "protected_verify_paths": ["/#/admin/users", "/#/admin/departments", "/#/account/requests"],
+    "role_landing_paths": {
+      "account": "/#/home",
+      "user": "/#/home",
+      "manager": "/#/home",
+      "admin": "/#/admin/users"
+    },
+    "api_login": {
+      "strategy": "outcome_flag",
+      "logout_path": "/rest/logout",
+      "login_path": "/rest/anonymous/formlogin",
+      "preferred_landing": "/#/admin/users",
+      "verify_paths": [
+        "/rest/admin/users",
+        "/rest/admin/departments",
+        "/rest/account/requests",
+        "/rest/account/personal",
+        "/rest/manager/waitingrequests"
+      ],
+      "_note": "Manager-only users (isAccount=false department approvers) 404 on every admin/account probe, which mislabelled a SUCCESSFUL manager login as failed and blocked the cross-role approval switch — hence the manager probe last."
+    }
+  },
+
+  "parabank": {
+    "login_paths": ["/index.htm", "/login.htm", "/admin.htm"],
+    "registration_paths": ["/register.htm", "/register"],
+    "protected_verify_paths": [
+      "/overview.htm", "/openaccount.htm", "/transfer.htm", "/billpay.htm",
+      "/findtrans.htm", "/requestloan.htm", "/updateprofile.htm"
+    ]
+  },
+
+  "4gaboards": {
+    "protected_verify_paths": ["/settings/profile", "/settings/account", "/settings/preferences", "/"],
+    "requires_protected_evidence": true
+  },
+
+  "keystonejs": {
+    "login_paths": ["/keystone/signin"],
+    "registration_paths": ["/keystone/signup"],
+    "protected_verify_paths": ["/keystone/users", "/keystone/posts", "/keystone"],
+    "_note": "Admin signs in over AJAX and stays on /keystone/signin, so success is only confirmable by reaching an admin-only route that does not bounce back."
+  },
+  "keystone": {
+    "login_paths": ["/keystone/signin"],
+    "registration_paths": ["/keystone/signup"],
+    "protected_verify_paths": ["/keystone/users", "/keystone/posts", "/keystone"]
+  },
+
+  "realworld": {
+    "protected_verify_paths": [
+      "/", "/personal", "/contacts", "/bankaccounts", "/notifications",
+      "/user/settings", "/transaction/new", "/bankaccounts/new"
+    ],
+    "replace_defaults": ["protected_verify_paths"],
+    "api_login": {
+      "strategy": "verify_username",
+      "login_path": "/login",
+      "verify_path": "/checkAuth",
+      "backend_port": "3217",
+      "backend_url_env": "REALWORLD_BACKEND_URL",
+      "backend_port_env": "REALWORLD_BACKEND_PORT",
+      "_note": "The API backend runs on its own port, separate from the UI origin; candidates are tried in order until one authenticates."
+    }
+  }
+}

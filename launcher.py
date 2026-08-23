@@ -43,6 +43,23 @@ def _resolve_script_dir() -> Path:
 
 
 SCRIPT_DIR = _resolve_script_dir()
+
+try:  # both import styles: `import launcher` and `from . import launcher`
+    from .env_paths import resolve_key_file as _resolve_key_file_impl
+    from .env_paths import resolve_python_bin as _resolve_python_bin_impl
+except ImportError:
+    from env_paths import resolve_key_file as _resolve_key_file_impl
+    from env_paths import resolve_python_bin as _resolve_python_bin_impl
+
+
+def _resolve_python_bin() -> str:
+    return _resolve_python_bin_impl(SCRIPT_DIR)
+
+
+def _resolve_key_file() -> Path | None:
+    return _resolve_key_file_impl(SCRIPT_DIR)
+
+
 AUTO_REFRESH_MS = 5_000
 COUNTDOWN_REFRESH_MS = 1_000
 
@@ -2663,14 +2680,12 @@ class AblationLauncher(tk.Tk):
         env["ABLATION_PROFILE"] = self._detect_profile()
         env["STRATEGY_NAME"] = env["ABLATION_PROFILE"]
 
-        # Python interpreter — use conda env that has playwright installed
-        conda_python = Path("/home/maple/ana/bin/python")
-        if conda_python.exists():
-            env["PYTHON_BIN"] = str(conda_python)
+        # Python interpreter — the env that has playwright installed
+        env["PYTHON_BIN"] = _resolve_python_bin()
 
         # Source API key if available
-        key_file = Path("/home/maple/AgentOccam/key.sh")
-        if key_file.exists():
+        key_file = _resolve_key_file()
+        if key_file is not None:
             try:
                 result = subprocess.run(
                     ["bash", "-c", f"source {key_file} && env"],

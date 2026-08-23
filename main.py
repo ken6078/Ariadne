@@ -36,7 +36,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import parse_qsl, unquote, urljoin, urlparse
 
 from agent_framework import (
@@ -78,6 +78,7 @@ from core.cot_rca import (
 )
 from core.delete_commander import DeleteCommander, scan_for_delete_elements
 from core.data_recorder import DataRecorder
+from core.page_settle import settle as _settle
 from core.credential_vault import CredentialVault
 from core.stuck_path_analyzer import StuckPathAnalyzer, StuckRecord
 from infrastructure import DependencyInjector
@@ -1491,6 +1492,164 @@ def _build_context() -> AgentContext:
             _log("InteractionTree", f"Loaded {len(ctx._interaction_tree)} nodes from prior runs")
 
     return ctx
+
+
+def _workflow_in_flight_grace(ctx: AgentContext, url: str) -> bool:
+    """Whether this route is mid-workflow and still inside its dwell grace.
+
+    The anti-stall machinery measures value as coverage-gained-per-step, which
+    is the wrong signal for a multi-step form: filling page 1 of a wizard and
+    pressing Continue produce no coverage at all, because the write only happens
+    at the end. Treating those steps as stall drives the run off the page a few
+    steps before the payoff.
+
+    "In flight" is read from the record the run already keeps: this route has
+    been filled or has had a widget engaged, and has never written. The grace is
+    capped at WORKFLOW_INFLIGHT_GRACE_STEPS consecutive steps on the same route,
+    after which normal stall accounting resumes — a workflow that cannot finish
+    must not be able to consume the whole budget.
+
+    Deliberately NOT a larger global stall threshold: that would hand the same
+    extra budget to every page that is genuinely worthless. The defect is in the
+    signal's meaning, not its magnitude.
+    """
+    if not url:
+        return False
+    if str(os.environ.get("DISABLE_WORKFLOW_INFLIGHT_GRACE", "")).strip().lower() in {"1", "true", "yes"}:
+        return False
+    cap = max(0, int(os.environ.get("WORKFLOW_INFLIGHT_GRACE_STEPS", "6") or 0))
+    if not cap:
+        return False
+    try:
+        from core import workflow_funnel as _wf
+
+        route = _wf._route_of(url)
+        entry = (getattr(ctx, "_workflow_funnel", None) or {}).get(route)
+        if not isinstance(entry, dict):
+            return False
+        stages = entry.get("stages") or {}
+        started = bool(stages.get("filled", 0) or stages.get("widget", 0))
+        if not started or stages.get("committed", 0):
+            return False
+    except Exception:
+        return False
+
+    # Consecutive steps spent on this route while in flight.
+    state = getattr(ctx, "_workflow_inflight_grace", None)
+    if not isinstance(state, dict) or state.get("route") != route:
+        state = {"route": route, "used": 0}
+        ctx._workflow_inflight_grace = state
+    if state["used"] >= cap:
+        return False
+    state["used"] += 1
+    if state["used"] == 1:
+        _log(
+            "WorkflowGrace",
+            f"{route} is mid-workflow (filled, nothing written) — holding off stall "
+            f"accounting for up to {cap} steps so the wizard can reach its write",
+        )
+    elif state["used"] == cap:
+        _log("WorkflowGrace", f"{route} exhausted its {cap}-step grace without writing — stall resumes")
+    return True
+
+
+def _action_produced_a_download(ctx: AgentContext) -> bool:
+    """True if the step just taken handed the browser a file.
+
+    Export, report and print actions are the one class of real outcome that
+    every existing success signal is blind to. They write nothing back, so the
+    write-effect gate sees a silent no-op; they leave the DOM unchanged, so the
+    similarity check sees a repeat; and their server-side work is a read, so the
+    coverage delta on the step is usually zero. The action therefore looks
+    exactly like clicking a dead button, and the stall machinery evicts the
+    agent from the page — permanently, once the route is shelved.
+
+    What this is NOT: a route to agilefant's 1,447 statements of uncovered
+    export/report code. That was the hypothesis; a causal replay disproved it.
+    Its timesheet export downloads a real file and adds +0 statements, because
+    the report button beside it already covers that path. Treat this as an
+    observability fix — an outcome the run could not previously see at all — and
+    measure any coverage claim separately.
+
+    Application-agnostic: a downloaded file is a downloaded file.
+    """
+    if str(os.environ.get("DISABLE_DOWNLOAD_OUTCOME_SIGNAL", "")).strip().lower() in {"1", "true", "yes"}:
+        return False
+    try:
+        names = ctx.runtime.browser.drain_downloads()
+    except Exception:
+        return False
+    # Insist on a real sequence rather than trusting truthiness. A driver stub
+    # (or a mock) returns an object that is truthy but has no length, which read
+    # as "a download happened" and silently suppressed stall accounting on every
+    # step — the failure mode this signal exists to avoid, inverted.
+    if not isinstance(names, (list, tuple)) or not names:
+        return False
+
+    # Only a download never seen before is evidence of progress. Fetching the
+    # same file again is exactly as unproductive as re-clicking any other
+    # control, and treating it as an outcome hands the route unlimited immunity
+    # from stall accounting: on gadael one endpoint re-emitted an attachment
+    # response on 44 of the run's 129 steps, suppressing a third of the run's
+    # stall signal for no new code at all.
+    seen = getattr(ctx, "_download_identities", None)
+    if not isinstance(seen, set):
+        seen = set()
+        ctx._download_identities = seen
+    fresh = [str(n) for n in names if str(n) not in seen]
+    if not fresh:
+        return False
+    seen.update(fresh)
+
+    ctx._download_outcomes = int(getattr(ctx, "_download_outcomes", 0) or 0) + len(fresh)
+    # Names are logged whole. Truncating them made two distinct URLs print
+    # identically, which read as a broken de-duplication that was not broken.
+    _log(
+        "DownloadOutcome",
+        f"action produced {len(fresh)} new download(s) ({', '.join(fresh[:3])}) "
+        f"— a real outcome the DOM and the write gate cannot see; not counting this step as stall",
+    )
+    return True
+
+
+def _route_submits_without_writing(ctx: AgentContext, url: str) -> bool:
+    """True if this route has submitted at least once and never written.
+
+    The evidence that a form still hides a control the rules cannot drive: the
+    agent filled it, pressed the button, and the server received nothing. Used
+    to decide whether an expensive, low-precision probe is worth priority on
+    this page — on a route whose submits already commit, it is not.
+
+    Reads the per-route record the run already keeps (core/workflow_funnel).
+    """
+    try:
+        from core import workflow_funnel as _wf
+
+        entry = (getattr(ctx, "_workflow_funnel", None) or {}).get(_wf._route_of(url))
+        if not isinstance(entry, dict):
+            return False
+        stages = entry.get("stages") or {}
+        return bool(stages.get("submitted", 0)) and not stages.get("committed", 0)
+    except Exception:
+        return False
+
+
+def _aut_specific_behavior_enabled() -> bool:
+    """Whether hand-written, application-named behaviour may run. OFF by default.
+
+    Routines that branch on `aut_name` encode a human's knowledge of one
+    application: which route to jump to when stuck in Gadael, which chain to
+    force in Agilefant. Coverage they produce measures the author, not the
+    agent, so it cannot be compared against a general-purpose baseline — and a
+    reader has no way to tell the two apart from the headline number.
+
+    Default off so the reported configuration is application-agnostic. Set
+    ENABLE_AUT_SPECIFIC_RECIPES=1 only to measure the gap between the generic
+    path and the hand-written one, and label any such number as an upper bound.
+    """
+    return str(os.environ.get("ENABLE_AUT_SPECIFIC_RECIPES", "0")).strip().lower() in {
+        "1", "true", "yes", "on",
+    }
 
 
 def _apply_aut_runtime_guardrails(ctx: AgentContext) -> None:
@@ -5073,7 +5232,7 @@ def _handle_abandon(ctx: AgentContext, p: "Perception") -> str:
     if hasattr(browser, 'page'):
         try:
             browser.page.go_back()
-            browser.page.wait_for_load_state("networkidle", timeout=5000)
+            _settle(browser.page, 5000)
             _log("SM-Abandon", f"Backtracked via browser.back()")
             ctx._consecutive_no_progress = 0
             return "CONTINUE"
@@ -8313,6 +8472,8 @@ def _classify_widget_teacher_abstraction(
         return "overlay_intercepted"
     if recipe_l == "open_chooser":
         return "requires_open_then_select"
+    if recipe_l == "graphic_region_select":
+        return "graphic_region_no_progress"
     if recipe_l == "toggle_control":
         return "toggle_no_commit"
     if recipe_l == "escape_form":
@@ -9834,6 +9995,8 @@ def _maybe_enforce_agilefant_workflow_chain_focus(
     state: Optional[Dict[str, Any]] = None,
 ) -> Optional[str]:
     """Keep Agilefant on profitable chains instead of drifting into admin hubs."""
+    if not _aut_specific_behavior_enabled():
+        return None
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "agilefant":
         return None
     chain = _get_active_workflow_chain(ctx)
@@ -18168,6 +18331,18 @@ def _clear_pending_form_submission(ctx: AgentContext) -> None:
     ctx._last_form_state_hash = ""
 
 
+def _similarity_route_section_key(url: str) -> str:
+    """The top route segment a family belongs to, e.g. "/admin" for
+    "/admin/users", "/admin/users/:token" and "/admin/user-edit".
+
+    Per-family cooldowns cool exactly one sibling, and a stuck run simply rotates
+    to the next sibling under the same section. Grouping one level up gives the
+    throttle something to cool that the loop cannot walk around.
+    """
+    segs = [_canonicalize_path_segment(s) for s in _application_route_path(url).split("/") if s]
+    return f"/{segs[0]}" if segs else ""
+
+
 def _get_similarity_route_cooldown(ctx: AgentContext, url: str) -> Optional[Dict[str, Any]]:
     if not getattr(ctx, "enable_similarity_route_throttling", True):
         return None
@@ -18177,12 +18352,17 @@ def _get_similarity_route_cooldown(ctx: AgentContext, url: str) -> Optional[Dict
     cooldowns = getattr(ctx, "_similarity_route_cooldowns", {})
     if not isinstance(cooldowns, dict):
         return None
-    entry = cooldowns.get(family)
-    if not isinstance(entry, dict):
-        return None
     current_step = int(getattr(ctx, "_current_step", 0) or 0)
-    if int(entry.get("until_step", -1)) >= current_step:
+    entry = cooldowns.get(family)
+    if isinstance(entry, dict) and int(entry.get("until_step", -1)) >= current_step:
         return entry
+    # Section-wide cooldown: set once enough distinct siblings under one section
+    # have each burned through their own cooldown (see the escalation in
+    # _record_similarity_route_pressure).
+    section = _similarity_route_section_key(url)
+    section_entry = cooldowns.get(section) if section else None
+    if isinstance(section_entry, dict) and int(section_entry.get("until_step", -1)) >= current_step:
+        return section_entry
     return None
 
 
@@ -18577,6 +18757,58 @@ def _record_similarity_route_pressure(
             similarity_score=similarity_score,
             consecutive_similar=consecutive_similar,
         )
+        _maybe_escalate_similarity_section_cooldown(ctx, current_url, current_family)
+
+
+def _maybe_escalate_similarity_section_cooldown(
+    ctx: AgentContext, current_url: str, current_family: str
+) -> None:
+    """Cool a whole route section once several of its siblings have each stalled.
+
+    A per-family cooldown only moves the loop next door: an admin area that
+    renders /admin/users, /admin/users/:token and /admin/user-edit gives three
+    families to rotate through, so the run can spend its entire budget inside
+    one section while every individual cooldown looks like it is working. (One
+    60-minute Gadael run visited that section 742 times and the create form
+    once.) Escalating to the section is the AUT-agnostic version of the
+    hand-written "escape this app's admin CRUD" routes.
+    """
+    if not getattr(ctx, "enable_similarity_route_throttling", True):
+        return
+    section = _similarity_route_section_key(current_url)
+    if not section or section == current_family:
+        return
+    cooled = getattr(ctx, "_similarity_section_families", None)
+    if not isinstance(cooled, dict):
+        cooled = {}
+        ctx._similarity_section_families = cooled
+    families = cooled.setdefault(section, set())
+    families.add(current_family)
+    min_siblings = int(getattr(ctx, "_SIMILARITY_SECTION_MIN_FAMILIES", 2) or 2)
+    if len(families) < min_siblings:
+        return
+    # Hold the section down long enough to actually explore elsewhere; a
+    # per-family cooldown's length is calibrated for a single page.
+    steps = int(getattr(ctx, "_SIMILARITY_ROUTE_COOLDOWN_STEPS", 18) or 18) * 2
+    _set_similarity_route_cooldown(
+        ctx,
+        current_url,
+        reason=f"section_saturated:{len(families)}_families",
+        steps=steps,
+    )
+    current_step = int(getattr(ctx, "_current_step", 0) or 0)
+    ctx._similarity_route_cooldowns[section] = {
+        "until_step": current_step + steps,
+        "reason": f"section_saturated:{len(families)}_families",
+        "families": sorted(families),
+        "set_at_step": current_step,
+    }
+    families.clear()
+    _log(
+        "SimRoute",
+        f"Section {section} saturated ({min_siblings}+ sibling families stalled) — "
+        f"cooling the whole section for {steps} steps",
+    )
 
 
 def _set_workflow_replay_cooldown(
@@ -19782,6 +20014,8 @@ def _maybe_gadael_home_deterministic_breakout(
     immediate: bool = False,
 ) -> int:
     """Escape Gadael /#/home by re-queuing role-appropriate workflow routes."""
+    if not _aut_specific_behavior_enabled():
+        return 0
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "gadael":
         return 0
 
@@ -19878,6 +20112,8 @@ def _maybe_gadael_home_deterministic_breakout(
 
 def _gadael_role_scope_recovery_routes(ctx: AgentContext, scope: str) -> List[str]:
     """Return a small, role-safe recovery set for Gadael scope/auth drift."""
+    if not _aut_specific_behavior_enabled():
+        return []
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "gadael":
         return []
     scope_l = str(scope or "").strip().lower()
@@ -20732,6 +20968,8 @@ def _maybe_escape_gadael_role_scope_drift(
     login wall, and then spend many steps looping on forms that are not actually
     recoverable from the current session.
     """
+    if not _aut_specific_behavior_enabled():
+        return None
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "gadael":
         return None
     if p is None:
@@ -20826,6 +21064,8 @@ def _maybe_escape_gadael_role_scope_drift(
 
 
 def _gadael_admin_users_endpoint_unhealthy(ctx: AgentContext) -> bool:
+    if not _aut_specific_behavior_enabled():
+        return False
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "gadael":
         return False
     runtime_snapshot = _browser_runtime_snapshot(ctx)
@@ -20845,6 +21085,8 @@ def _maybe_escape_gadael_admin_user_crud(
     *,
     reason: str = "runtime_endpoint_failure",
 ) -> Optional[str]:
+    if not _aut_specific_behavior_enabled():
+        return None
     if str(getattr(ctx, "aut_name", "") or "").strip().lower() != "gadael":
         return None
     current_url = _normalize_url(getattr(p, "url", "") if p is not None else "")
@@ -21938,6 +22180,11 @@ def _update_coverage_stall(ctx: AgentContext) -> None:
     )
     p5_cooldown_until_step = int(getattr(ctx, "_p5_cooldown_until_step", 0) or 0)
 
+    # Drained unconditionally, before the branch that consumes it: the buffer has
+    # to be emptied every step whichever way this goes, or a download from one
+    # step would still be sitting there to excuse a later, genuinely idle one.
+    _download_outcome = _action_produced_a_download(ctx)
+
     if current_progress > last_progress + _COVERAGE_STALL_EPS:
         # Coverage grew — reset stall counter and exit deep mode if active
         if ctx._deep_interaction_mode:
@@ -21958,6 +22205,27 @@ def _update_coverage_stall(ctx: AgentContext) -> None:
             _clear_actionability_route_pressure(ctx, current_url, clear_cooldown=True)
         # --- Major state change: coverage grew → try awakening cold storage ---
         _awaken_cold_storage(ctx, reason="coverage_grew")
+    elif _workflow_in_flight_grace(ctx, current_url):
+        # A multi-step workflow is mid-flight on this route: fields are filled,
+        # or a widget was engaged, and nothing has been written yet. Its early
+        # steps CANNOT produce coverage — the write happens on the last one — so
+        # counting them as stall evicts the run from exactly the pages that need
+        # sustained attention. Measured over 11 runs: routes that held ≥4
+        # consecutive steps engaged their blocking widget 18.6 times on average;
+        # routes held <4 steps engaged it 1.3 times, and the workflow never
+        # completed. Average dwell is ~2 steps, and this wizard needs 4.
+        #
+        # The grace is bounded (see the helper), so a genuinely stuck workflow
+        # still gets evicted rather than consuming the run.
+        pass
+    elif _download_outcome:
+        # The step handed the browser a file. That is an outcome, not a no-op,
+        # even though nothing was written and the page did not change. Unlike
+        # the workflow grace this needs no budget: a download is evidence in
+        # itself, and it cannot repeat indefinitely without the page changing.
+        if current_url:
+            ctx._page_stall_count[current_url] = 0
+            _clear_similarity_route_pressure(ctx, current_url, clear_cooldown=True)
     else:
         ctx._coverage_stall_count += 1
 
@@ -22988,7 +23256,7 @@ def _execute_llm_plan(ctx: AgentContext, plan: Dict[str, Any]) -> Optional[str]:
                     )
                     browser.page.go_back()
                     try:
-                        browser.page.wait_for_load_state("networkidle", timeout=5000)
+                        _settle(browser.page, 5000)
                     except Exception:
                         pass
                     after_state = browser.observe_state()
@@ -23229,18 +23497,33 @@ def _role_cycle_landing_url(ctx: AgentContext, role: str) -> str:
     role_l = str(role or "").strip().lower()
     if role_l in {"anonymous", "guest", "public", "logged_out"}:
         return aut_root or "/"
-    if getattr(ctx, "aut_name", "") == "gadael":
-        if role_l in {"account", "user", "manager"}:
-            return f"{aut_root}/#/home"
-        if role_l == "admin":
-            return f"{aut_root}/#/admin/users"
+    # Where a given role "lands" is deployment knowledge (an SPA hash route in
+    # one app, a path in another), so it is declared per AUT in
+    # config/aut_login_profiles.json rather than branched on here. Falling back
+    # to the root is always safe — exploration finds the rest.
+    try:
+        from strategies.blackbox_login import _role_landing_path
+
+        landing = _role_landing_path(str(getattr(ctx, "aut_name", "") or ""), role_l)
+    except Exception:
+        landing = ""
+    if landing:
+        return f"{aut_root}{landing}"
     return aut_root or "/"
 
 
 def _role_cycle_available_roles(ctx: AgentContext) -> List[str]:
     requested = list(getattr(ctx, "_role_cycle_roles", []) or [])
-    if not requested and getattr(ctx, "aut_name", "") == "gadael":
-        requested = ["account"]
+    if not requested:
+        # Whatever the vault holds for this deployment, minus the role already in
+        # use. Previously defaulted to ["account"] for gadael only, which left
+        # every other AUT with an empty request list and no cycling at all.
+        try:
+            vault_roles = list(getattr(ctx, "vault", None).list_roles(ctx.aut_name) or [])
+        except Exception:
+            vault_roles = []
+        current_role = str(getattr(ctx, "_current_role", "") or "").strip().lower()
+        requested = [r for r in vault_roles if str(r).strip().lower() != current_role]
     vault = getattr(ctx, "vault", None)
     try:
         available_raw = set(vault.list_roles(ctx.aut_name)) if vault else set()
@@ -23923,16 +24206,20 @@ def _role_cycle_activate_preserved_target(ctx: AgentContext, score: Dict[str, An
 
 
 def _role_cycle_aut_allowed(ctx: AgentContext) -> bool:
-    """Which AUTs may role-cycle. Historically gadael-only (its SPA role model was the
-    only one wired). ROLE_CYCLE_GENERAL=1 opens it to any AUT: the underlying switch
-    (_role_cycle_available_roles filtered by vault + _system_switch_role_for_exploration)
-    is generic, and the switch self-gates on there actually being another vault role to
-    move to (parabank/agilefant: registered CUSTOMER → pre-existing ADMIN). A role switch
-    is a strong refresh — fresh session + a different role's rendered state + full
-    re-explore (it clears _visited_links)."""
-    if getattr(ctx, "aut_name", "") == "gadael":
-        return True
-    return os.environ.get("ROLE_CYCLE_GENERAL", "0").strip().lower() in ("1", "true", "yes", "on")
+    """Whether this run may role-cycle. Now allowed for every AUT.
+
+    It used to be gadael-only, with ROLE_CYCLE_GENERAL=1 as the opt-in for
+    anything else — but only because gadael was the first application wired up,
+    not because the mechanism needs to know the application. The switch is
+    already generic and self-gating: _role_cycle_available_roles is filtered by
+    what the credential vault actually holds, so an AUT with a single role
+    yields no candidates and nothing happens. Keeping the name test only meant
+    every other AUT silently lost a strong refresh (fresh session + another
+    role's rendered state + full re-explore).
+
+    ROLE_CYCLE_GENERAL=0 still forces it off.
+    """
+    return os.environ.get("ROLE_CYCLE_GENERAL", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _maybe_agentic_lever(ctx: AgentContext, perception: Any, elapsed_seconds: float = 0.0) -> bool:
@@ -24333,11 +24620,13 @@ def _preferred_reauth_credentials(ctx: AgentContext) -> Tuple[str, str, str]:
         role_candidates: List[str] = []
         if role_l and role_l not in {"anonymous", "guest", "public", "logged_out"}:
             role_candidates.append(current_role)
-        if aut_name == "gadael":
-            if role_l in {"primary", "admin", "administrator", "owner", "manager"}:
-                role_candidates.extend(["admin", "primary"])
-            elif role_l in {"account", "user", "member", "employee"}:
-                role_candidates.extend(["account"])
+        # Privileged-role synonyms. This is ordinary web vocabulary, not one
+        # application's naming: a vault that stores the elevated account under
+        # "admin" should still answer a request for "administrator"/"owner".
+        if role_l in {"primary", "admin", "administrator", "owner", "manager", "superuser", "root"}:
+            role_candidates.extend(["admin", "primary"])
+        elif role_l in {"account", "user", "member", "employee"}:
+            role_candidates.extend(["account"])
         role_candidates.append("admin")
         seen_roles: set[str] = set()
         for candidate_role in role_candidates:
@@ -24917,6 +25206,36 @@ def _p46_try_llm_escalation(ctx: AgentContext, p, state: Dict[str, Any],
     return _execute_llm_plan(ctx, plan)
 
 
+def _discovered_unvisited_paths(ctx: AgentContext, visited_norm: Set[str], limit: int = 8) -> List[str]:
+    """Routes the site map has seen but the run has not visited yet.
+
+    Evidence from the application under test, so it needs no per-app path list.
+    Public/auth routes are skipped: this runs to reach an authenticated area.
+    """
+    out: List[str] = []
+    seen: Set[str] = set()
+    try:
+        states = list(getattr(ctx.runtime.site_map, "states", {}).values())
+    except Exception:
+        return out
+    for state in states:
+        url = str(getattr(state, "url", "") or "")
+        if not url:
+            continue
+        route = _application_route_path(url)
+        if not route or route in seen or route == "/":
+            continue
+        if re.search(r"(?:^|/)(login|signin|signup|register|logout|forgot[-_]?password)(?:/|$)", route, re.I):
+            continue
+        if _normalize_url(f"{ctx.aut_url.rstrip('/')}{route}") in visited_norm:
+            continue
+        seen.add(route)
+        out.append(route)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _p46_heuristic_navigate(ctx: AgentContext) -> Optional[str]:
     """Navigate to common authenticated-only URLs as a loop-breaking heuristic.
 
@@ -24941,9 +25260,13 @@ def _p46_heuristic_navigate(ctx: AgentContext) -> Optional[str]:
         if verified_creds:
             cred = verified_creds[0]
             _log("P46-Heuristic", "Have verified credentials — trying to navigate to authenticated area")
-            auth_paths = ["/"] if not ctx.enable_knowledge_persistence else ["/public/create-ticket", "/public/home", "/dashboard", "/"]
-            if ctx.aut_name == "4gaboards":
-                auth_paths = ["/"]
+            # Root only. This used to try "/public/create-ticket", "/public/home"
+            # and "/dashboard" first — Faveo helpdesk routes that happened to be
+            # written down as if they were universal, which is why a 4gaboards
+            # branch existed right here to blank them out again. Guessing another
+            # application's routes wastes steps everywhere it does not apply; the
+            # authenticated area is discovered from the landing page instead.
+            auth_paths = ["/"]
             # Navigate to an authenticated area first
             for auth_path in auth_paths:
                 url = f"{aut_root}{auth_path}"
@@ -24962,23 +25285,24 @@ def _p46_heuristic_navigate(ctx: AgentContext) -> Optional[str]:
                         _log("P46-Heuristic", f"Navigation to {url} failed: {e}")
                         continue
 
-    # --- Priority 2: Common authenticated-only paths ---
+    # --- Priority 2: authenticated-only areas ---
+    # Prefer routes this run has actually SEEN but not yet visited: a link the
+    # application itself rendered is evidence, whereas a guessed path is not.
+    # The fallback list keeps only cross-application conventions (/dashboard,
+    # /admin, …) — "/tickets", "/ticket/create", "/public/create-ticket" and
+    # "/agents" used to sit here too, but those are Faveo helpdesk routes, and
+    # every AUT without them paid for the wrong guesses (hence the 4gaboards
+    # branch that blanked this list out entirely; it is no longer needed).
     candidate_paths = []
     if ctx.enable_knowledge_persistence:
-        candidate_paths = [
+        candidate_paths = _discovered_unvisited_paths(ctx, visited_norm) + [
             "/dashboard",
             "/admin",
             "/admin/panel",
             "/home",
-            "/tickets",
-            "/ticket/create",
-            "/public/create-ticket",
             "/settings",
             "/profile",
-            "/agents",
         ]
-    if ctx.aut_name == "4gaboards":
-        candidate_paths = []
     for path in candidate_paths:
         url = f"{aut_root}{path}"
         norm = _normalize_url(url)
@@ -25238,7 +25562,7 @@ def _backtrack_from_error_page(ctx: AgentContext) -> str:
     if hasattr(browser, 'page'):
         try:
             browser.page.go_back()
-            browser.page.wait_for_load_state("networkidle", timeout=5000)
+            _settle(browser.page, 5000)
             _log("ErrorBacktrack", "Recovered via browser back")
             return "CONTINUE"
         except Exception:
@@ -25607,17 +25931,35 @@ def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> 
     # at the same URL (e.g. modal form vs settings sections) each get tested.
     form_dedup_key = f"{_normalize_url(p.url)}|{_form_fingerprint(p)}"
 
-    # Engage an unhandled custom widget (react-select / chooser / date) BEFORE the workflow-
-    # opportunity path — otherwise a "commit" opportunity clicks Save with the form's
-    # non-text dependencies (KeystoneJS State/Author/Categories react-selects) still empty,
-    # so the field-type code never runs. Gated to UNTRIED custom-dropdown candidates so it
-    # only preempts when there is genuinely an unseen widget to learn, not on every form.
+    # Engage an unhandled custom widget (react-select / chooser / graphic grid) BEFORE the
+    # workflow-opportunity path — otherwise a "commit" opportunity clicks Save with the
+    # form's non-text dependencies (KeystoneJS State/Author/Categories react-selects, a
+    # timeline's period selection) still empty, so the field-type code never runs. Gated to
+    # UNTRIED candidates so it only preempts when there is genuinely an unseen widget to
+    # learn, not on every form.
+    #
+    # graphic_region_select belongs here for exactly the reason the paragraph above gives,
+    # and was missing: on a form whose only unhandled control is a graphic grid, workflow
+    # opportunity took the step every time and the teacher was never consulted. Measured
+    # over one run: 7 visits to a wizard's first page, 5 of them taken by workflow
+    # opportunity, `widget` engaged 0 times, nothing ever committed. The later call site
+    # cannot cover this — it is downstream of the very path that consumes the step.
     if getattr(ctx, "enable_widget_interaction_teacher", False):
         try:
             _early_widget_cands = _widget_teacher_candidates(ctx, p)
         except Exception:
             _early_widget_cands = []
-        if any(str(c.get("recipe")) == "open_chooser" for c in _early_widget_cands):
+        _preempt = {"open_chooser"}
+        # Graphic grids pre-empt only where there is EVIDENCE the form cannot be
+        # completed as it stands: this route has already had a submit that
+        # reached the server as nothing. The detector cannot tell a selectable
+        # timeline from a decorative bar chart, and measured over one run it was
+        # useful on 13 of 51 clicks — giving that unconditional priority over a
+        # path that already commits successfully would trade a working strategy
+        # for a 25% one. A route whose submits already write is left alone.
+        if _route_submits_without_writing(ctx, p.url):
+            _preempt.add("graphic_region_select")
+        if any(str(c.get("recipe")) in _preempt for c in _early_widget_cands):
             if _maybe_run_widget_teacher(ctx, p, state) == "CONTINUE":
                 return "CONTINUE"
 
@@ -26177,6 +26519,16 @@ def _sigterm_handler(signum, frame):
             _log("Agent", "Emergency chart images saved")
         except Exception:
             pass
+        # Emergency save: per-route workflow funnel. This is the path a normal
+        # timed run actually exits through, so anything written only in the
+        # other branch never reaches disk.
+        try:
+            from core import workflow_funnel as _wf
+
+            if _wf.dump(ctx, os.path.join(ctx.results_dir, "logs"), log=_log):
+                _log("Agent", "Emergency workflow funnel saved")
+        except Exception as _fx:
+            _log("Error", f"Failed to save workflow funnel: {_fx}")
         # Emergency save: data recorder (form_test_cases) + ISP planner plans
         try:
             ctx._data_recorder.save_all(ctx.results_dir)
@@ -26901,6 +27253,19 @@ def run() -> int:
 
             _structured_snapshot = _maybe_capture_structured_observer(ctx, state, perception, step)
             _log_perception(step, perception)
+            try:
+                from core import workflow_funnel as _funnel
+
+                _funnel.visit(
+                    ctx,
+                    perception.url,
+                    has_form=any(
+                        ff.field_type not in ("button", "submit")
+                        for ff in (perception.form_fields or [])
+                    ),
+                )
+            except Exception:
+                pass
 
             # ── LLM ISP Pre-Planner: record form pages for background planning ──
             if (ctx._isp_planner and perception.form_fields
@@ -28149,6 +28514,18 @@ def run() -> int:
                 _save_coverage_chart(ctx)
         except Exception as e:
             _log("Error", f"Failed to save coverage history/chart: {e}")
+        # --- Save the per-route workflow funnel ---
+        # Where each form workflow stopped, per visit. Coverage says a workflow
+        # did not complete; this says whether its 30 visits died before filling,
+        # before advancing, or at the write — which is the difference between
+        # fixing the right thing and guessing from one trajectory in a log.
+        try:
+            if ctx.results_dir:
+                from core import workflow_funnel as _wf
+
+                _wf.dump(ctx, os.path.join(ctx.results_dir, "logs"), log=_log)
+        except Exception as e:
+            _log("Error", f"Failed to save workflow funnel: {e}")
         # --- Save plantree + webgraph as images ---
         try:
             if ctx.results_dir:

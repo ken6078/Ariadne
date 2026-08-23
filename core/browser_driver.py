@@ -27,6 +27,7 @@ from difflib import unified_diff
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.logging import _log, _think
+from core.page_settle import settle as _settle_page
 
 
 # ---------------------------------------------------------------------------
@@ -103,10 +104,18 @@ class BrowserSnapshotDriver:
     def __init__(self, browser: Any, *, settle_delay_ms: int = _SETTLE_DELAY_MS) -> None:
         self._browser = browser
         self._settle_delay_ms = settle_delay_ms
-        aut_name = str(os.environ.get("AUT_NAME", "") or "").strip().lower()
+        # Visible-text budget. Previously defaulted off "is this gadael?"; the
+        # property that matters is how much text a page actually produces, so it
+        # is measured: the cap engages once a snapshot proves oversized, for
+        # whatever AUT that turns out to be. An explicit env value freezes it.
         self._visible_text_max_chars = max(
-            0,
-            int(os.environ.get("SNAPSHOT_VISIBLE_TEXT_MAX_CHARS", "12000" if aut_name == "gadael" else "0") or 0),
+            0, int(os.environ.get("SNAPSHOT_VISIBLE_TEXT_MAX_CHARS", "0") or 0)
+        )
+        self._visible_text_budget_locked = bool(
+            os.environ.get("SNAPSHOT_VISIBLE_TEXT_MAX_CHARS", "").strip()
+        )
+        self._visible_text_adapt_threshold = max(
+            0, int(os.environ.get("SNAPSHOT_VISIBLE_TEXT_ADAPT_THRESHOLD", "24000") or 0)
         )
 
     # -- Snapshot -----------------------------------------------------------
@@ -136,6 +145,22 @@ class BrowserSnapshotDriver:
         _t_html = (_t() - _t0) if _t else 0
         _t0 = _t() if _t else 0
         text_content = self._extract_visible_text(page, max_chars=self._visible_text_max_chars)
+        if (
+            not self._visible_text_budget_locked
+            and not self._visible_text_max_chars
+            and self._visible_text_adapt_threshold > 0
+            and len(text_content) > self._visible_text_adapt_threshold
+        ):
+            # Cap at half the threshold that tripped it: enough to keep the page
+            # recognisable, small enough to stop dominating the context window.
+            self._visible_text_max_chars = self._visible_text_adapt_threshold // 2
+            _log(
+                "BrowserDriver",
+                f"visible text {len(text_content)} chars exceeded "
+                f"{self._visible_text_adapt_threshold}; capping at "
+                f"{self._visible_text_max_chars} for the rest of the run",
+            )
+            text_content = text_content[: self._visible_text_max_chars]
         _t_text = (_t() - _t0) if _t else 0
         _t0 = _t() if _t else 0
         node_count = self._count_visible_text_nodes(page)
@@ -344,15 +369,16 @@ class BrowserSnapshotDriver:
     def _wait_for_ready(self, page: Any) -> None:
         """Wait for the page to reach a usable state.
 
-        The networkidle timeout is env-tunable (WAIT_READY_NETWORKIDLE_MS). A SPA that polls
-        in the background (gadael's Angular app) NEVER reaches networkidle, so the wait always
-        burns the FULL timeout — measured at ~5s per snapshot, the dominant per-step cost
-        (~30s/step, DOM processing itself is only ~20ms). domcontentloaded has already fired
-        by then, so a short networkidle budget captures the settled DOM without the stall."""
+        An application that polls in the background never reaches networkidle, so the
+        wait burns its FULL timeout — the dominant per-step cost, where the DOM
+        processing itself is ~20ms. That is now handled once, for every call site in
+        the run, by core.page_settle: it detects the condition from three consecutive
+        timeouts and stops paying for it. WAIT_READY_NETWORKIDLE_MS still caps this
+        particular wait, and 0 still means "skip straight to domcontentloaded"."""
         _ni_ms = max(0, int(os.environ.get("WAIT_READY_NETWORKIDLE_MS", "5000") or 0))
         try:
             if _ni_ms > 0:
-                page.wait_for_load_state("networkidle", timeout=_ni_ms)
+                _settle_page(page, _ni_ms)
             else:
                 page.wait_for_load_state("domcontentloaded", timeout=3000)
         except Exception:

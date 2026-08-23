@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from agent_framework import ActionCommand, ActionResult, BrowserPort
+from core.logging import _log
+from core.page_settle import settle as _settle
 
 
 @dataclass
@@ -74,20 +76,43 @@ class PlaywrightDriver(BrowserPort):
             0,
             int(os.environ.get("OBSERVE_DOMCONTENTLOADED_TIMEOUT_MS", "3000") or 0),
         )
+        # HTML capture budget. These used to default off "is this gadael?", which
+        # tied a resource limit to an application name. The property that actually
+        # matters is how big the captured document is, so it is measured instead:
+        # _adapt_html_budget() trips the compaction the first time a page exceeds
+        # the threshold, for whatever AUT that happens to be. Explicit env values
+        # still win and freeze the setting.
         self._browser_html_scope: str = (
-            os.environ.get("BROWSER_HTML_SCOPE", "body" if aut_name == "gadael" else "document").strip().lower()
-            or "document"
+            os.environ.get("BROWSER_HTML_SCOPE", "document").strip().lower() or "document"
         )
         self._browser_html_compact: bool = str(
-            os.environ.get("BROWSER_HTML_COMPACT", "1" if aut_name == "gadael" else "0")
+            os.environ.get("BROWSER_HTML_COMPACT", "0")
         ).strip().lower() in {"1", "true", "yes", "on"}
         self._browser_html_max_chars: int = max(
             0,
-            int(os.environ.get("BROWSER_HTML_MAX_CHARS", "200000" if aut_name == "gadael" else "0") or 0),
+            int(os.environ.get("BROWSER_HTML_MAX_CHARS", "0") or 0),
+        )
+        self._browser_html_budget_locked: bool = any(
+            os.environ.get(name, "").strip()
+            for name in ("BROWSER_HTML_SCOPE", "BROWSER_HTML_COMPACT", "BROWSER_HTML_MAX_CHARS")
+        )
+        # Documents above this size cost more in tokens and latency than they add
+        # in signal, so capture switches to a compacted <body> for the rest of run.
+        # 200k matches the cap that was previously hard-coded for the one AUT known
+        # to need it; measured against document size, it now applies to whichever
+        # AUT actually renders that much.
+        self._browser_html_adapt_threshold: int = max(
+            0, int(os.environ.get("BROWSER_HTML_ADAPT_THRESHOLD", "200000") or 0)
         )
         self._last_screenshot_url: str = ""
         # Network interception state
         self._captured_requests: List[CapturedRequest] = []
+        # Filenames/URLs of downloads triggered since the last drain. An export
+        # button is a real outcome that leaves no trace in the DOM and writes
+        # nothing back to the server, so neither the effect gate nor the coverage
+        # delta can see it — without this the agent reads its own successful
+        # export as "clicked, nothing happened".
+        self._downloads: List[str] = []
         self._is_intercepting: bool = False
         self._runtime_issues: List[BrowserRuntimeIssue] = []
         self._lock = threading.RLock()
@@ -125,6 +150,21 @@ class PlaywrightDriver(BrowserPort):
                 if cr.url == response.url and cr.status == 0:
                     cr.status = status
                     break
+        # A response the browser will hand to the user as a file. Sniffed here as
+        # well as via page.on("download") because the two miss different cases:
+        # the event does not fire when the response opens in a viewer or a new
+        # tab, and the header is absent when a blob is built client-side.
+        if status and status < 400:
+            try:
+                headers = getattr(response, "headers", {}) or {}
+                if callable(headers):
+                    headers = headers() or {}
+                disposition = str(headers.get("content-disposition", "") or "").lower()
+            except Exception:
+                disposition = ""
+            if "attachment" in disposition:
+                self._remember_download(str(getattr(response, "url", "") or ""))
+
         if status >= 400 and resource_type in {"document", "script", "stylesheet", "xhr", "fetch"}:
             self._remember_runtime_issue(
                 BrowserRuntimeIssue(
@@ -202,11 +242,31 @@ class PlaywrightDriver(BrowserPort):
             if len(self._runtime_issues) > 50:
                 self._runtime_issues = self._runtime_issues[-50:]
 
+    def _remember_download(self, name: str) -> None:
+        if not name:
+            return
+        with self._lock:
+            if name in self._downloads:
+                return                      # the event and the header both fired
+            self._downloads.append(name)
+            if len(self._downloads) > 40:
+                self._downloads = self._downloads[-40:]
+
+    def _on_download(self, download: Any) -> None:
+        try:
+            name = str(getattr(download, "suggested_filename", "") or "")
+            if callable(getattr(download, "suggested_filename", None)):
+                name = str(download.suggested_filename() or "")
+        except Exception:
+            name = ""
+        self._remember_download(name or str(getattr(download, "url", "") or ""))
+
     def _start_intercept(self) -> None:
         """Start capturing XHR/Fetch requests. Clears previous captures."""
         with self._lock:
             self._captured_requests.clear()
             self._runtime_issues.clear()
+            self._downloads.clear()
         if not self._is_intercepting and self._handles:
             page = self._handles.page
             page.on("request", self._on_request)
@@ -214,6 +274,7 @@ class PlaywrightDriver(BrowserPort):
             page.on("requestfailed", self._on_request_failed)
             page.on("console", self._on_console)
             page.on("pageerror", self._on_page_error)
+            page.on("download", self._on_download)
             self._is_intercepting = True
 
     def drain_captured_requests(self) -> List[CapturedRequest]:
@@ -221,6 +282,13 @@ class PlaywrightDriver(BrowserPort):
         with self._lock:
             result = list(self._captured_requests)
             self._captured_requests.clear()
+        return result
+
+    def drain_downloads(self) -> List[str]:
+        """Return and clear the downloads triggered since the last drain."""
+        with self._lock:
+            result = list(self._downloads)
+            self._downloads.clear()
         return result
 
     def get_runtime_issue_snapshot(self) -> Dict[str, Any]:
@@ -244,7 +312,7 @@ class PlaywrightDriver(BrowserPort):
         if not self._handles:
             return
         try:
-            self._handles.page.wait_for_load_state("networkidle", timeout=timeout_ms)
+            _settle(self._handles.page, timeout_ms)
         except Exception:
             pass
 
@@ -273,6 +341,21 @@ class PlaywrightDriver(BrowserPort):
             html = html[:max_chars]
         return html
 
+    def _adapt_html_budget(self, size: int) -> None:
+        """Switch to compacted <body> capture once a document proves oversized."""
+        if self._browser_html_budget_locked or self._browser_html_scope == "body":
+            return
+        if self._browser_html_adapt_threshold <= 0 or size <= self._browser_html_adapt_threshold:
+            return
+        self._browser_html_scope = "body"
+        self._browser_html_compact = True
+        self._browser_html_max_chars = self._browser_html_max_chars or 200000
+        _log(
+            "BrowserDriver",
+            f"HTML capture exceeded {self._browser_html_adapt_threshold} chars ({size}); "
+            f"compacting to <body> with a {self._browser_html_max_chars}-char cap for the rest of the run",
+        )
+
     def _capture_runtime_html_from_page(self, page: Any) -> str:
         raw_html = ""
         if self._browser_html_scope == "body":
@@ -291,6 +374,7 @@ class PlaywrightDriver(BrowserPort):
                 raw_html = str(page.content() or "")
             except Exception:
                 raw_html = ""
+        self._adapt_html_budget(len(raw_html))
         if self._browser_html_compact or self._browser_html_max_chars > 0 or self._browser_html_scope == "body":
             return self._compact_runtime_html(raw_html, max_chars=self._browser_html_max_chars)
         return raw_html
@@ -348,7 +432,12 @@ class PlaywrightDriver(BrowserPort):
         browser = playwright.chromium.launch(**launch_args)
         storage_state = self._pending_storage_state
         self._pending_storage_state = None
-        context = browser.new_context(storage_state=storage_state) if storage_state else browser.new_context()
+        # accept_downloads is the default in this Playwright, but stated here
+        # because the download event is now load-bearing: if a future default
+        # flips it off, downloads are cancelled and export actions silently stop
+        # registering as outcomes again.
+        context = (browser.new_context(storage_state=storage_state, accept_downloads=True)
+                   if storage_state else browser.new_context(accept_downloads=True))
         page = context.new_page()
         page.set_default_timeout(self.timeout_ms)
         try:
@@ -749,7 +838,7 @@ class PlaywrightDriver(BrowserPort):
         # spending every observe cycle on expensive idle waits.
         if self._observe_networkidle_timeout_ms > 0:
             try:
-                page.wait_for_load_state("networkidle", timeout=self._observe_networkidle_timeout_ms)
+                _settle(page, self._observe_networkidle_timeout_ms)
             except Exception:
                 pass
         if self._observe_domcontentloaded_timeout_ms > 0:

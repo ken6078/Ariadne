@@ -42,6 +42,17 @@ from aiguide_standalone.strategies.targeted_planning import _ground_task_action,
 from aiguide_standalone.strategies.exploration import _filter_idle_elements
 from agent_framework import FormField, PageType, Perception
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _enable_aut_specific_behavior(monkeypatch):
+    """Application-named routines are off by default (see
+    main._aut_specific_behavior_enabled). This module exercises them as the
+    measurable upper bound, so it opts in explicitly; the reported baseline
+    configuration must never have them on."""
+    monkeypatch.setenv("ENABLE_AUT_SPECIFIC_RECIPES", "1")
+
 
 def _ctx(role="account"):
     return SimpleNamespace(
