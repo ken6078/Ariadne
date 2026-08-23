@@ -1,16 +1,203 @@
-## AIGuide Python Agent Framework
+# aiguide_standalone
 
-This folder contains a Python-first Domain Layer for agent planning logic.
+An LLM-driven agent that explores a running web application on its own and
+measures how much of the application's code it managed to execute. You give it a
+URL; it logs in, finds the forms, fills them, submits them, follows what it
+discovers, and reports line and branch coverage collected from inside the
+application under test (AUT).
 
-### Installation
+It is used here to compare coverage-guided exploration against tools like TEMAC
+across six instrumented applications, but nothing about it is specific to those
+six — the agent is given no site map, no route list, and no hand-written script.
+
+---
+
+## Quick start
 
 ```bash
-./setup_env.sh --venv      # Python deps + Chromium, then verify
-python check_env.py        # re-check the environment any time
+cd aiguide_standalone
+./setup_env.sh --venv          # Python deps + Chromium into ./.venv, then verify
+nano ../key.sh                 # paste your OpenAI API key, then: source ../key.sh
+./run_aiguide_python.sh        # first run: TimeOff on port 3001
 ```
 
-See [INSTALL.md](INSTALL.md) for prerequisites (Docker, API keys, the AUT
-images) and troubleshooting.
+`setup_env.sh` is idempotent — re-run it whenever something looks off. It never
+overwrites an existing `key.sh`.
+
+**[INSTALL.md](INSTALL.md) covers the rest**: what each requirement is for,
+manual setup without the script, choosing an interpreter, Docker/AUT details,
+and troubleshooting.
+
+### What you need first
+
+| | | |
+|---|---|---|
+| Python | >= 3.10 | your system, conda, or pyenv |
+| Docker | Engine + Compose v2 | your distro |
+| An OpenAI API key | in `../key.sh` | you |
+
+Everything else — Playwright, Chromium and its system libraries, the Python
+packages — is installed by `setup_env.sh`.
+
+### Check the install
+
+```bash
+./check_env.py          # prints what is present, what is missing, and how to fix it
+```
+
+---
+
+## Running an agent
+
+The launcher starts the AUT's containers, runs the agent against it, and writes
+the results. One AUT for 30 minutes:
+
+```bash
+source ../key.sh
+python agent_launcher.py --launch-mode sequential --profile online-attention \
+       --rule-min 30 --max-steps 8000 --group-id myrun gadael
+```
+
+Several at once (they are independent; memory is the limit, not CPU):
+
+```bash
+python agent_launcher.py --launch-mode parallel --profile online-attention \
+       --rule-min 60 --group-id myrun parabank agilefant realworld 4gaboards
+```
+
+Omit the AUT names to run all of them.
+
+### Options you will actually use
+
+| Option | What it does |
+|---|---|
+| `--rule-min N` | how long to explore, in minutes. This is the main knob |
+| `--launch-mode` | `sequential`, `parallel`, or `ablation-sequential` |
+| `--profile NAME` | strategy preset — see below |
+| `--group-id NAME` | names the output directory. **Use a fresh one per experiment**, or the next run overwrites the last |
+| `--max-steps N` | hard cap on agent steps; 8000 is effectively "no cap" for a timed run |
+| `--headed` | watch the browser instead of running headless |
+
+Presets: `online-attention` (the default for the results below),
+`online-attention-broad`, `full-llm`, `aligned-planning`, `logic-template`,
+`reflective-workflow`, `resource-chain`, `role-value`, `state-transition`.
+
+Useful environment variables:
+
+```bash
+ENABLE_AUT_SPECIFIC_RECIPES=1   # allow hand-written per-application behaviour
+                                # (default 0 — see "Fairness" below)
+EXPLORE_BUDGET_FLOOR_MINUTES=55 # keep exploring this long before early-stop
+                                # logic may fire; set it near --rule-min
+MEMORY_GUARD_TREE_RSS_MB=7000   # raise for heavy SPAs; gadael needs ~6GB
+```
+
+### The applications
+
+Each runs in Docker with coverage instrumentation already built in. The launcher
+starts and stops them for you.
+
+| AUT | Port | Stack |
+|---|---:|---|
+| `timeoff` | 3001 | Node / Express |
+| `gadael` | 3201 | Node / AngularJS |
+| `4gaboards` | 3200 | Node / React |
+| `realworld` | 3203 | Node / React |
+| `parabank` | 3202 | Java |
+| `agilefant` | 3204 | Java |
+
+Also present: `nodebb`, `petclinic`, `keystonejs`, `faveo`, `mern`, `phpmyadmin`.
+
+---
+
+## Reading the results
+
+A run writes to `results/<date>/<aut>/<timestamp>_<aut>_<profile>/`:
+
+| | |
+|---|---|
+| `logs/` | the run log, plus `coverage_history.json` and `workflow_funnel.json` |
+| `screenshot/` | one image per step |
+| `webgraph/` | the state graph the agent built |
+| `rca_insights.md` | what the agent concluded about its own failures |
+
+Machine-readable output lands in `output_runs/<group-id>_run*/`, where
+`coverage.json` holds the summary and `coverage_raw_istanbul.json` the per-file
+detail.
+
+### Coverage scopes — read this before comparing numbers
+
+The headline percentage counts every instrumented file, and that is often not
+the number you want:
+
+```bash
+python scripts/coverage_scope_table.py
+```
+
+prints each AUT under three scopes — **full** (everything), **server-source**
+(browser-delivered code removed), and **reachable** (also removes code with no
+entry point from the UI at all, such as parabank's bundled SOAP demo, which the
+agent never saw a link to in 855 explored states).
+
+The scope matters more than it sounds. gadael's frontend bundle is 24,056 of its
+33,361 statements; 4gaboards is the opposite, with most of its logic in the
+browser, so applying server-source there measures a quarter of the application.
+
+### Plotting
+
+```bash
+python scripts/plot_six_aut_trend.py    # coverage curves, tail slope, saturation
+```
+
+---
+
+## Where it currently stands
+
+Six applications, n=3, 60-minute runs, `ENABLE_AUT_SPECIFIC_RECIPES=0`:
+
+| AUT | full | server-source | reachable |
+|---|---:|---:|---:|
+| realworld | 85.62 | 88.74 | 88.74 |
+| timeoff | 65.33 | 65.33 | 65.33 |
+| gadael | 46.98 | 49.89 | 49.89 |
+| 4gaboards | 42.87 | 31.82 | 37.90 |
+| agilefant | 39.60 | 39.60 | 39.60 |
+| parabank | 39.17 | 39.17 | 48.05 |
+
+Work since that campaign has moved gadael's server-source to 54.20 in a single
+60-minute run by reaching navigation that is only disclosed on click; that is
+n=1 and not yet citable. See [docs/gadael/gadeal_improve_idea.md](docs/gadael/gadeal_improve_idea.md)
+for the full account, including the hypotheses that were tested and rejected.
+
+### Fairness
+
+`ENABLE_AUT_SPECIFIC_RECIPES` defaults to **0**, so no hand-written,
+application-named behaviour runs. Coverage produced by such a recipe measures
+the person who wrote it, not the agent, and a reader cannot tell the two apart
+from a headline number. Set it to 1 only to measure the gap between the generic
+path and the hand-written one, and label any such number as an upper bound.
+
+---
+
+## Tests
+
+Run them from the **repository root**, not from this directory — the tests
+import `aiguide_standalone.*`, so the parent must be on the path:
+
+```bash
+cd ..                                        # repo root
+python -m pytest aiguide_standalone/tests/ -q
+```
+
+Around 35 failures are expected on a clean checkout: they need Docker services
+or a live AUT. Everything else should pass (~1400 tests).
+
+---
+
+## Architecture
+
+Clean Architecture, four layers. The Domain Layer must stay pure Python — no
+network, browser, or automation imports.
 
 ### Domain entities
 
@@ -69,106 +256,25 @@ images) and troubleshooting.
 - `main.py`: starts the full loop through orchestrator + browser driver.
 - `MockDriver`: drop-in replacement for `PlaywrightDriver`; upper layers remain unchanged.
 
-### Run tests
+### Layer entry points
 
-```bash
-cd /home/maple/AgentOccam/web-crawler/git-repository/aiguide_python
-python -m unittest tests/test_task_graph.py tests/test_use_cases.py tests/test_ports.py -v
-python -m unittest tests/test_adapters.py -v
-python -m unittest tests/test_infrastructure.py -v
-```
+- `agent_launcher.py` — starts AUTs, runs agents, collects results
+- `main.py` — the agent loop itself
+- `strategies/` — exploration, form handling, login, recovery
+- `agent_framework/` — perception, coverage accounting, viewport filtering
+- `core/` — browser driver, structured observer, prompts, logging
+- `infrastructure/` — the Playwright driver
 
-## Recent Result Review
+---
 
-更新日期：`2026-05-06`
+## Troubleshooting
 
-最近一次跨 AUT 檢查，主要看的是：
+| Symptom | Cause |
+|---|---|
+| Run ends in seconds, no results directory | AUT container failed to start — look in `parallel_runs/<group-id>/` |
+| `ERR_CONNECTION_REFUSED` mid-run | another launcher tore the containers down; pass `--no-stop-existing` when running concurrently |
+| Agent stops long before `--rule-min` | raise `EXPLORE_BUDGET_FLOOR_MINUTES` toward your run length |
+| Killed around step 20-30 | memory guard; raise `MEMORY_GUARD_TREE_RSS_MB` |
+| Container name conflicts that will not clear | sidecars from another compose project: `docker rm -f $(docker ps -aq --filter name=<aut>)` |
 
-- `results/latest_phpmyadmin`
-- `results/latest_petclinic`
-- `results/latest_faveo`
-- `results/latest_nodebb`
-
-### Observed patterns
-
-| AUT | Result snapshot | Main issue |
-|---|---:|---|
-| `phpMyAdmin` | `98.89% line / 57.29% branch` | 後期掉進 `/doc/html/*` 文件頁循環，`DeadEndBanner`、`ShadowForce`、`WorkflowCycle` 互相把 docs 頁喚醒 |
-| `Petclinic` | `85.47% line / 98.61% branch` | `Add New Pet` 提交後撞到 `already in use`，顯示 historical payload replay 可能重用到舊值 |
-| `Faveo` | `99.19% line / 96.72% branch` | `/public/getticket` 大表單被 `SelectCombo` 與 DOM 噪音拖慢，StepBudget 容易耗盡 |
-| `NodeBB` | `59.18% line / 34.83% branch` | 仍會卡在 user-form family；雖然 state 已較穩定，但策略仍可能把「卡住」誤判成 `depth-heavy` |
-
-### Changes landed from this review
-
-1. `Off-target documentation suppression`
-   - 對 `doc/docs/documentation/manual/help/guide` 類頁面做泛用偵測。
-   - idle exploration、shadow clicks、cold-storage awaken 都會避免把文件頁重新當成高價值目標。
-   - 目的：切掉 phpMyAdmin 那種高 coverage 後期還在 docs 站打轉的浪費。
-
-2. `Duplicate-conflict replay suppression`
-   - 如果互動歷史已經出現 `already exists`、`already in use`、`duplicate`、`taken` 這類失敗訊號，就不要再重播同組 payload。
-   - graph-memory replay、similarity replay、historical payload overlay 都會一起避開。
-   - 目的：切掉 Petclinic 這種 uniqueness collision 後還一直重試舊值的情況。
-
-3. `latest/latest_<aut> alias repair`
-   - launcher 讀取 results 前，會先修正 stale `latest` 與 `latest_<aut>` symlink。
-   - 目的：避免 GUI 指到舊 run，讓觀察結果和實際最新 run 脫節。
-
-4. `Large-form submit-first`
-   - 對像 Faveo `/public/getticket`、NodeBB settings 這類「欄位多、select 多、而且已 stall」的頁面，優先走 targeted submit。
-   - `SelectCombo` 在這類 stalled large-form 上會先退讓，不再搶走整步預算。
-
-5. `Workflow Commitment Policy`
-   - 對已經顯示出 workflow 訊號的 family，不會因為旁邊 sibling/list/filter 頁很多就立刻跳開。
-   - 策略順序改成：`先完成導向` → `stall 到門檻後讓 LLM / audit 幫忙` → `仍無效才允許退出`。
-   - 目的：避免像 NodeBB、MERN 這種剛進到可能有價值 corridor，又被相似 family 拉走。
-
-6. `LLM Family Audit Reviewer`
-   - 只在 `Periodic Family Audit` stalled、且 rule-based audit 沒有明確 breakout 時觸發。
-   - LLM 只做 family 級 reranking，不直接接管每一步動作；真正 enqueue / cooldown / focus 還是交給 rule engine。
-   - 目的：在多個都不太好的 family 候選中，幫 agent 猜測下一個更像突破口的 corridor。
-   - 現狀：保留為實驗功能，但預設關閉；需明確勾選後才會參與新 run。
-
-7. `Workflow Commitment Policy`
-   - 對已經顯示 workflow 訊號的 family，嘗試限制 agent 在短窗口內先完成該流程，再考慮跳離。
-   - 目的：避免 agent 剛進到可能有價值的 corridor，就被 sibling/list/filter 頁拉走。
-   - 現狀：保留為實驗功能，但預設關閉；目前結果顯示它可能讓 agent 在錯的 family 停留過久。
-
-### Why these fixes matter
-
-- 這一輪的重點不是再多加 AUT-specific hack，而是把共通問題往上抽成泛用規則。
-- 現在比較確定：
-  - `NodeBB` 的早期 state explosion 已不是主因。
-  - `phpMyAdmin` 的主要浪費來自 off-target docs。
-  - `Petclinic` 的主要浪費來自 duplicate replay。
-  - `Faveo` 的主要浪費來自大表單的探索順序與 DOM 噪音。
-  - `NodeBB` / `MERN` 後續更大的問題，是 family acquisition 與 workflow commitment，不只是單步互動成敗。
-  - `LLM Family Audit Reviewer` 與 `Workflow Commitment Policy` 目前仍屬實驗策略，不應作為穩定 baseline 預設開啟。
-
-### Next recommended changes
-
-1. `Noise-aware DOM filtering`
-   - 降低 `phpdebugbar`、debug dump、長 script 文本對表單判讀的污染。
-
-2. `Adaptive-profile escape hatch`
-   - 若同一 form state 重訪過高，應強制退出 `depth-heavy`，避免像 NodeBB 一樣把「卡住」誤判成「值得深挖」。
-
-3. `Cold-storage wake-up hygiene`
-   - 被判成 repeated dead-end 的頁面，不該太容易被 workflow/cold-storage 再次喚醒。
-
-### Verification notes
-
-這一輪文件化前，已確認以下檢查通過：
-
-```bash
-python -m py_compile aiguide_standalone/main.py \
-  aiguide_standalone/strategies/testing.py \
-  aiguide_standalone/strategies/exploration.py \
-  aiguide_standalone/launcher.py \
-  aiguide_standalone/agent_launcher.py
-
-python -m unittest \
-  aiguide_standalone.tests.test_bfs_temac \
-  aiguide_standalone.tests.test_agent_launcher \
-  aiguide_standalone.tests.test_visual_overlay_similarity
-```
+More in [INSTALL.md](INSTALL.md#troubleshooting).
