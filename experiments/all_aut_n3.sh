@@ -18,11 +18,11 @@
 #   → 第二波：gadael 單獨（需 7GB guard，且是最受檢視的 AUT）
 # 每輪 2 小時 × 3 = 6 小時。三輪排程方式完全相同，spread 才反映 run-to-run 變異。
 #
-# Launch: setsid nohup ./all_aut_n3.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/all_aut_n3.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python
-LOG=$BASE/all_aut_n3_r3.log
+LOG=$BASE/all_aut_n3.log
 # --no-stop-existing 是必要的：launcher 預設會 _terminate_agents() 殺掉其他 agent
 # 並 _stop_all_aut_containers()，併行時後啟動者會把先啟動者整輪端掉。
 COMMON="--no-stop-existing --profile online-attention --rule-min 60 --planning-min 0 --deep-min 0 --max-steps 8000"
@@ -50,7 +50,7 @@ purge_stale() {
     sleep 5
 }
 
-for R in 3; do
+for R in 1 2 3; do
     echo ""; echo "##################### ROUND $R start $(date -Is) #####################"
 
     echo "--- 第一波 (parabank/agilefant/realworld/4gaboards ‖ timeoff) $(date -Is)"

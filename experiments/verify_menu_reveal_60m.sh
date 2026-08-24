@@ -18,7 +18,7 @@
 # A single round cannot beat that spread on its own; what it can show is whether
 # the hour behaves like the half-hour or better.
 #
-# Launch: setsid nohup ./verify_menu_reveal_60m.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_menu_reveal_60m.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

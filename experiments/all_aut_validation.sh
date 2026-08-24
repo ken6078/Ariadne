@@ -6,7 +6,7 @@
 # mean/spread vs baseline + the 6-AUT average.
 #   timeoff: with its stabilizers (role-cycle off + budget-floor).
 #   others : standard config (isolates the effect of the global code fixes).
-# Launch: setsid nohup ./all_aut_validation.sh &
+# Launch: setsid nohup ./experiments/all_aut_validation.sh &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

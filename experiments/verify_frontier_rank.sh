@@ -24,7 +24,7 @@
 #
 # 30 minutes is enough: the previous 60-minute run made 66 frontier navigations.
 #
-# Launch: setsid nohup ./verify_frontier_rank.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_frontier_rank.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

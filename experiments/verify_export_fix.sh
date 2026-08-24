@@ -21,7 +21,7 @@
 # 30 minutes: the validation length, and enough for agilefant, which reached the
 # unlock at step 106-181 of ~600 in an hour.
 #
-# Launch: setsid nohup ./verify_export_fix.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_export_fix.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

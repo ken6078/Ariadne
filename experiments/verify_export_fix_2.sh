@@ -22,7 +22,7 @@
 # near 5GB on a 15GB machine, and gadael is slow for DOM reasons (2-3 steps/min)
 # rather than contention, so overlapping them buys nothing.
 #
-# Launch: setsid nohup ./verify_export_fix_2.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_export_fix_2.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

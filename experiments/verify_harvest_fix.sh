@@ -19,7 +19,7 @@
 # 60 minutes, not 120: vx4g is the same length, so this isolates the harvest.
 # The 120-minute question comes after, one variable at a time.
 #
-# Launch: setsid nohup ./verify_harvest_fix.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_harvest_fix.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

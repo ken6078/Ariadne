@@ -16,7 +16,7 @@
 #   2. the observer flags menu roots and _explore_menu_roots opens them, since
 #      gadael renders menu.admin's items only on click
 #
-# Launch: setsid nohup ./verify_menu_reveal.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/verify_menu_reveal.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python
