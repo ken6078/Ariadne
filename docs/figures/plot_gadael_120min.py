@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager
 
 BASE = Path("/home/maple/AgentOccam/aiguide_standalone")
-TIMELINE = BASE / "gadael_120min_scope_timeline.jsonl"
+TIMELINE = BASE / "docs/experiments/data/gadael_120min_scope_timeline.jsonl"
 OUT = BASE / "docs/figures/gadael_120min_still_climbing.png"
 
 # 先前最佳 server-source（60 分鐘 run），作為對照線

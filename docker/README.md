@@ -111,6 +111,6 @@ docker-compose -f docker/docker-compose.yaml exec aiguide-auditor chmod +x /src/
 
 ## 相關文檔
 
-- [PlaywrightAuditor 技術文檔](../STAGE14_PLAYWRIGHT_AUDITOR.md)
+- [PlaywrightAuditor 技術文檔](../docs/stage14/STAGE14_PLAYWRIGHT_AUDITOR.md)
 - [Faveo 應用文檔](../../aiguide_crawler)
 - [Docker Compose 參考](https://docs.docker.com/compose/)

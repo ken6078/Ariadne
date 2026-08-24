@@ -44,7 +44,7 @@ RQ3 那張表是**修法前**的基準，仍然是 baseline 的正確紀錄。�
 修的五層依序是：hash 路由連結被感知層丟棄、選單根在點開前不存在於 DOM、
 揭露後的連結沒有被入列、選單根被重複開啟耗掉預算、export 類控制項餵給了
 SUBMIT 語意匹配器。完整因果鏈與被推翻的假設見
-[docs/gadael/gadeal_improve_idea.md](docs/gadael/gadeal_improve_idea.md)。
+[docs/gadael/gadeal_improve_idea.md](gadael/gadeal_improve_idea.md)。
 
 ⚠️ **其餘五個 AUT 尚未在修法後重跑。** 這五層都是通用的（不含任何 AUT 名稱），
 4gaboards 與 agilefant 同樣有下拉導覽與分頁，理論上會受益，但**沒有量過就不能寫**。

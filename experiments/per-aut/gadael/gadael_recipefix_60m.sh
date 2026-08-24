@@ -8,7 +8,7 @@ exec >>"$BASE/gadael_recipefix_60m.log" 2>&1
 source /home/maple/AgentOccam/key.sh 2>/dev/null || true
 cd "$BASE" || exit 1
 echo ""; echo "=== gadael recipe-fix 60min start $(date -Is) ==="
-"$PY" scripts/poll_gadael_scope_coverage.py --out "$BASE/gadael_recipefix_60m_timeline.jsonl" --interval 120 --max-minutes 75 &
+"$PY" scripts/poll_gadael_scope_coverage.py --out "docs/experiments/data/gadael_recipefix_60m_timeline.jsonl" --interval 120 --max-minutes 75 &
 POLLER=$!
 trap 'kill $POLLER 2>/dev/null || true' EXIT
 env ENABLE_AUTH_BOOTSTRAP=1 ENABLE_GADAEL_DOMAIN_BOOTSTRAP=1 WAIT_READY_NETWORKIDLE_MS=1000 \

@@ -22,7 +22,7 @@ BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python
 TAG=g120
 LOG=$BASE/gadael_120min.log
-SCOPE_LOG=$BASE/gadael_120min_scope_timeline.jsonl
+SCOPE_LOG=docs/experiments/data/gadael_120min_scope_timeline.jsonl
 
 COMMON="--launch-mode sequential --profile online-attention --rule-min 120 --planning-min 0 --deep-min 0 --max-steps 16000"
 GENV="ENABLE_AUTH_BOOTSTRAP=1 ENABLE_GADAEL_DOMAIN_BOOTSTRAP=1 WAIT_READY_NETWORKIDLE_MS=1000 MEMORY_GUARD_TREE_RSS_MB=7000 MEMORY_GUARD_HARD_TREE_RSS_MB=13000 MEMORY_GUARD_MAX_REBUILDS=40 EXPLORE_BUDGET_FLOOR_MINUTES=110"
@@ -69,7 +69,7 @@ else:
 
 rows = []
 try:
-    with open('gadael_120min_scope_timeline.jsonl') as fh:
+    with open('docs/experiments/data/gadael_120min_scope_timeline.jsonl') as fh:
         rows = [json.loads(l) for l in fh if l.strip()]
 except FileNotFoundError:
     pass

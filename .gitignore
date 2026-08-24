@@ -35,3 +35,15 @@ screenshot/
 # PyInstaller build artifacts (were 394MB, stripped from history)
 dist/
 build/
+
+# Launcher runtime state — rewritten on every run, never worth a diff
+.agent_launcher_state.json
+.agent_launcher_active_runs.json
+.parallel_launcher_state.json
+.last_started_aut
+
+# Editor/manual backups
+*.bak
+
+# Debug captures dropped at the repo root
+error_state.png

@@ -8,7 +8,7 @@ application under test (AUT).
 
 It is given no site map, no route list and no hand-written script.
 
-**Handing this project over?** [DOCS.md](DOCS.md) maps every document to current / reference / historical, and lists the three things newcomers trip over.
+**Handing this project over?** [DOCS.md](docs/DOCS.md) maps every document to current / reference / historical, and lists the three things newcomers trip over.
 
 ---
 
@@ -39,7 +39,7 @@ To check at any point what is present and what is missing:
 
 It prints each requirement with a pass/fail and the exact command that fixes a
 failure. Detail on manual setup, choosing a different interpreter, and pulling
-the AUT images: **[INSTALL.md](INSTALL.md)**.
+the AUT images: **[INSTALL.md](docs/INSTALL.md)**.
 
 ---
 
@@ -303,6 +303,8 @@ or a live AUT. Everything else should pass (~1400 tests).
 | `core/` | browser driver, structured observer, prompts, logging |
 | `infrastructure/` | the Playwright driver |
 | `scripts/` | reusable tooling — coverage tables, plots, diagnostics, AUT bootstraps |
+| `scripts/manual/` | standalone demos run by hand (`test_`-prefixed but not pytest) |
+| `docs/` | everything written down; [DOCS.md](docs/DOCS.md) maps it |
 | `experiments/` | one-off scripts from past investigations, by topic and [indexed](experiments/README.md) |
 | `docker/` | AUT compose files |
 
@@ -387,4 +389,4 @@ network, browser, or automation imports.
 | Container name conflicts that will not clear | sidecars from another compose project: `docker rm -f $(docker ps -aq --filter name=<aut>)` |
 | `launcher.py` will not start | tkinter missing (`python3-tk`) or no display — use the command line instead |
 
-More in [INSTALL.md](INSTALL.md#troubleshooting).
+More in [INSTALL.md](docs/INSTALL.md#troubleshooting).

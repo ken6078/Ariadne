@@ -27,7 +27,7 @@ MIN_FREE_GB=8 wait_for_quiet_host
 docker rm -f $(docker ps -aq --filter "name=gadael" 2>/dev/null) >/dev/null 2>&1 || true
 
 "$PY" scripts/poll_gadael_scope_coverage.py \
-    --out "$BASE/gadael_dehardcode_timeline.jsonl" --interval 120 --max-minutes 75 &
+    --out "docs/experiments/data/gadael_dehardcode_timeline.jsonl" --interval 120 --max-minutes 75 &
 POLLER=$!
 trap 'kill $POLLER 2>/dev/null || true' EXIT
 
