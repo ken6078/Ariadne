@@ -23,7 +23,7 @@
 # 會先等 VSCode 關閉：gadael 等 DOM 較肥的 AUT 在 VSCode 開著時會撞 memory
 # guard 或被 OOM 殺掉（實測整輪在 8 分鐘處陣亡）。
 #
-# Launch: setsid nohup ./experiments/all_aut_dehardcode_validation.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/repeat-measurement/all_aut_dehardcode_validation.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

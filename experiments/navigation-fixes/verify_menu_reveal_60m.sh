@@ -1,36 +1,35 @@
 #!/usr/bin/env bash
-# Does queueing what a revealed menu contains beat relying on luck?
+# Is the 30-minute result budget-bound rather than ineffective?
 #
-# Single variable. The control is vx4g: gadael, 60 minutes, same config, with the
-# navigation fixes but with the harvest still broken — server-source 52.27%.
+# At 30 minutes the two navigation fixes took gadael from 18 reachable routes to
+# 23 and opened the manager approval line for the first time
+# (manager/waitingrequests/list.js 0->97%), but server-source moved only
+# 50.60 -> 50.96 because the newly reachable routes were paid for out of the same
+# fixed budget: 22 files gained 170 statements while 12 lost 136.
 #
-# What changed since: _harvest_revealed_links read candidate["href"] from
-# SemanticResourceViewport.get_actionable_elements, which never emits an href
-# key at all (the URL survives only inside the selector string), so every
-# candidate was skipped and nothing was ever queued. P44-Tabs appears in 234 run
-# logs and "revealed N new link(s)" in none of them — the tab handler has been
-# clicking tabs and discarding what they revealed for the project's whole life.
-# It now reads links through PagePerceptor._extract_links.
+# Two reasons to expect an hour to read differently:
+#   - the tail slope measured over the n=3 campaign was +1.63 pp/hr, i.e. gadael
+#     was still climbing when its hour ended
+#   - reachability expanded, so there is more to climb toward
 #
-# So vx4g reached its new routes by luck: the WidgetTeacher happening to click a
-# menu item, plus hash-route links finally being visible to perception. With the
-# queue actually fed, those routes should be reached deliberately.
+# Baseline here is the n=3 60-minute rounds — same duration, same config, before
+# these fixes: server-source 49.91 / 50.77 / 49.87, mean 50.18 (r2's raw payload
+# was truncated by a full disk, so per-file comparison uses r1 and r3).
+# A single round cannot beat that spread on its own; what it can show is whether
+# the hour behaves like the half-hour or better.
 #
-# 60 minutes, not 120: vx4g is the same length, so this isolates the harvest.
-# The 120-minute question comes after, one variable at a time.
-#
-# Launch: setsid nohup ./experiments/verify_harvest_fix.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/navigation-fixes/verify_menu_reveal_60m.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python
-GID=vx5g
-exec >>"$BASE/verify_harvest_fix.log" 2>&1
+GID=vx4g
+exec >>"$BASE/verify_menu_reveal_60m.log" 2>&1
 source /home/maple/AgentOccam/key.sh 2>/dev/null || true
 cd "$BASE" || exit 1
 # shellcheck source=scripts/wait_for_quiet_host.sh
 source "$BASE/scripts/wait_for_quiet_host.sh"
 
-echo ""; echo "=== 收割修法 60 分鐘驗證 $(date -Is) pid=$$ ==="
+echo ""; echo "=== 選單展開修法 60 分鐘驗證 $(date -Is) pid=$$ ==="
 echo "ENABLE_AUT_SPECIFIC_RECIPES=${ENABLE_AUT_SPECIFIC_RECIPES:-<unset → 0>}"
 docker rm -f $(docker ps -aq --filter "name=gadael" 2>/dev/null) >/dev/null 2>&1 || true
 sleep 5
@@ -52,8 +51,8 @@ routes() {
       | sed 's/.*@ //; s|.*#||; s|/[0-9a-f]\{16,\}|/:id|g; s/?.*//' | sort -u
 }
 echo "  開啟的選單根   = $(grep -c 'opened menu root' "$NEW")"
-echo "  選單揭露連結行 = $(grep -c "revealed .* new link" "$NEW")   (vx4g 是 0；本輪為 0 = 收割修法仍未生效)"
-echo "  不重複路由     = $(routes "$NEW" | wc -l)   對照 vx4g 60分=20 / 30分=23 / 修前30分=18 / 全app=90"
+echo "  選單揭露連結行 = $(grep -c "revealed .* new link" "$NEW")   (30 分那輪是 0，這段仍未生效則同樣為 0)"
+echo "  不重複路由     = $(routes "$NEW" | wc -l)   對照 30分修後=23 / 30分修前=18 / 全app=90"
 for r in manager/waitingrequests user/settings admin/invitations admin/exports; do
     echo "  造訪 $r = $(grep -cE "\[Perception\] --- Step [0-9]+:.*$r" "$NEW")"
 done
@@ -100,14 +99,13 @@ def pct(files, server_only):
         t += n; c += cov
     return (100 * c / t) if t else 0.0
 
-d = sorted(glob.glob("output_runs/vx5g_run*_gadael_*"), key=os.path.getmtime)
+d = sorted(glob.glob("output_runs/vx4g_run*_gadael_*"), key=os.path.getmtime)
 if not d:
     print("\n  (無 run 目錄)"); raise SystemExit
 new = per_file(d[-1])
 print(f"\n  本輪 60 分   full-app {pct(new, False):.2f}%   server-source {pct(new, True):.2f}%")
-print("  對照 n=3 60 分（全部修法之前）server-source 49.91 / 50.77 / 49.87，平均 50.18")
-print("  對照 vx4g 60 分（收割修法之前）server-source 52.27  <-- 本輪唯一變因")
-print("  對照 30 分 50.96 / 50.60")
+print("  對照 n=3 60 分（修前）server-source 49.91 / 50.77 / 49.87，平均 50.18")
+print("  對照 30 分修後 server-source 50.96 ；30 分修前 50.60")
 
 # Per-file against the two intact pre-fix 60-minute rounds.
 base = {}

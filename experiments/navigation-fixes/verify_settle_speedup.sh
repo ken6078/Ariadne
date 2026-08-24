@@ -21,7 +21,7 @@
 # A control arm runs with DISABLE_ADAPTIVE_SETTLE=1, so the comparison is against
 # this machine on this day rather than against a number from a fortnight ago.
 #
-# Launch: setsid nohup ./experiments/verify_settle_speedup.sh >/dev/null 2>&1 &
+# Launch: setsid nohup ./experiments/navigation-fixes/verify_settle_speedup.sh >/dev/null 2>&1 &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python

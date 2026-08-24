@@ -8,6 +8,8 @@ application under test (AUT).
 
 It is given no site map, no route list and no hand-written script.
 
+**Handing this project over?** [DOCS.md](DOCS.md) maps every document to current / reference / historical, and lists the three things newcomers trip over.
+
 ---
 
 ## 1. Install the environment
@@ -259,9 +261,9 @@ Six applications, n=3, 60-minute runs, `ENABLE_AUT_SPECIFIC_RECIPES=0`:
 | parabank | 39.17 | 39.17 | 48.05 |
 
 Since that campaign, work on reaching navigation that only exists once a menu is
-opened moved gadael's server-source to **53.97** (n=3, range 53.77-54.19), with
-all three rounds above the best round of the table above and the spread tightened
-from 0.90 to 0.42. [docs/gadael/gadeal_improve_idea.md](docs/gadael/gadeal_improve_idea.md)
+opened moved gadael's server-source to **53.97** (n=3, range 53.77-54.19) — every
+round above the best round before it, and the spread tightened from 0.90 to 0.42.
+The other five have not been re-measured since, so the average above still stands. [docs/gadael/gadeal_improve_idea.md](docs/gadael/gadeal_improve_idea.md)
 has the account, including the hypotheses that were tested and rejected.
 
 ### Fairness
@@ -301,7 +303,7 @@ or a live AUT. Everything else should pass (~1400 tests).
 | `core/` | browser driver, structured observer, prompts, logging |
 | `infrastructure/` | the Playwright driver |
 | `scripts/` | reusable tooling — coverage tables, plots, diagnostics, AUT bootstraps |
-| `experiments/` | one-off scripts from past investigations, [indexed](experiments/README.md) |
+| `experiments/` | one-off scripts from past investigations, by topic and [indexed](experiments/README.md) |
 | `docker/` | AUT compose files |
 
 Shell scripts at the top level are the ones the code itself calls:

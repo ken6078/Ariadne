@@ -5,7 +5,7 @@
 # for hundreds of steps (445 in one run -> only 65 pages). New guard: once
 # authenticated, cool the login route and jump to the app root instead.
 # All fixes on. n=2 for stability. Waits for VSCode + idle.
-# Launch: setsid nohup ./experiments/timeoff_bouncefix_n2.sh &
+# Launch: setsid nohup ./experiments/per-aut/timeoff/timeoff_bouncefix_n2.sh &
 set -u
 BASE=/home/maple/AgentOccam/aiguide_standalone
 PY=/home/maple/AgentOccam/.venv/bin/python
