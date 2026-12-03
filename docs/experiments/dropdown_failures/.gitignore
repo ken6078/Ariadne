@@ -1,0 +1,2 @@
+# Retain experiment logs as requested, overriding the repository runtime-log rule.
+!*.log
