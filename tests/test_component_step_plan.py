@@ -1437,3 +1437,20 @@ def test_agentic_config_lever_cycles_modes(monkeypatch):
             fired += 1
     assert fired == 3                                  # capped at 3 sweeps of the same form
     assert ctx._config_sweep_count[admin] == 3
+
+
+def test_inline_probe_consults_memory_and_falls_back_on_failure():
+    from strategies.form_ops import _execute_widget_plan
+    memory = ComponentInteractionMemory()
+    signature = _sig()
+    memory.remember_success(signature, "step_plan", steps=DYNTABLE_PLAN)
+    calls = []
+    generic = [{"op": "click_anchor"}, {"op": "blur"}]
+    def execute(sel, value, plan):
+        calls.append(plan)
+        return SimpleNamespace(success=True, extra={"step_errors": ["rejected"] if len(calls)==1 else []})
+    driver = SimpleNamespace(execute_interaction_steps=execute)
+    result, used = _execute_widget_plan(driver, memory, signature, "#current", "new", generic)
+    assert calls == [DYNTABLE_PLAN, generic]
+    assert used == generic and result.success
+    assert memory._entries[signature.key].recipe.failure_count == 1

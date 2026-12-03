@@ -100,7 +100,7 @@ class TraceRecorder:
                after: dict | None, page_before: str, page_after: str, success: bool,
                validated: bool, parameterized: bool, sensitive: bool, resource_refs: list[str], key: str = "",
                commit_events: bool = True, component_id: str = "",
-               binding: dict | None = None, parameters: dict | None = None) -> dict:
+               binding: dict | None = None, parameters: dict | None = None, api_evidence: list | None = None) -> dict:
         self.sequence += 1
         def state(probe):
             return {k: v for k, v in (probe or {}).items() if k not in {"component_id", "sensitive"}}
@@ -117,6 +117,8 @@ class TraceRecorder:
             "sensitive": sensitive,
             "component_id": component_id if not sensitive else "[redacted]",
         }
+        if api_evidence is not None and not sensitive:
+            record["api_evidence"] = api_evidence
         if binding is not None and not sensitive:
             record["binding"] = binding
             record["target"] = binding["kind"]
@@ -139,6 +141,9 @@ class TraceAnalyzer:
         if trace.get("component_type") == "date-picker":
             from core.date_picker_objects import DatePickerAnalyzer
             return DatePickerAnalyzer.qualifies(trace)
+        if trace.get("component_type") == "dropdown":
+            from core.dropdown_objects import DropdownAnalyzer
+            return DropdownAnalyzer.qualifies(trace)
         actions = trace.get("actions", [])
         if len(actions) != 2 or [a["action"] for a in actions] != ["fill", "press"]:
             return False
@@ -163,6 +168,9 @@ class POGenerator:
         if trace.get("component_type") == "date-picker":
             from core.date_picker_objects import DatePickerGenerator
             return DatePickerGenerator.generate(trace)
+        if trace.get("component_type") == "dropdown":
+            from core.dropdown_objects import DropdownGenerator
+            return DropdownGenerator.generate(trace)
         if not TraceAnalyzer.qualifies(trace):
             return None
         features = trace["actions"][0]["before"]["features"]
@@ -232,6 +240,8 @@ class PageObjectRuntime:
         self._validation: dict[int, bool] = {}
         from core.date_picker_objects import DatePickerRuntime
         self.date_picker = DatePickerRuntime(self)
+        from core.dropdown_objects import DropdownRuntime
+        self.dropdown = DropdownRuntime(self)
 
     def probe(self, selector: str, value: str = "") -> dict | None:
         try:
@@ -248,6 +258,8 @@ class PageObjectRuntime:
         return hashlib.sha256(self.driver.page.url.encode()).hexdigest()[:16]
 
     def execute(self, command: ActionCommand, execute):
+        if self.dropdown.context is not None:
+            return self.dropdown.execute(command, execute)
         if self.date_picker.context is not None:
             return self.date_picker.execute(command, execute)
         action = command.action_name.lower()

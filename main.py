@@ -25610,6 +25610,9 @@ def _backtrack_from_error_page(ctx: AgentContext) -> str:
 # ---------------------------------------------------------------------------
 
 def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    from strategies.dropdown_tasks import execute_pending_dropdown_goal
+    if execute_pending_dropdown_goal(ctx) is not None:
+        return "CONTINUE"
     # Bail immediately on browser error pages — record, remember, backtrack
     if p.page_type == PageType.ERROR_PAGE:
         _record_action_failure(ctx, reason="browser_error_page")
@@ -26658,6 +26661,12 @@ def run() -> int:
 
     ctx = _build_context()
     _active_ctx = ctx
+    task_file = os.environ.get("DROPDOWN_TASK_FILE", "")
+    if task_file:
+        from strategies.dropdown_tasks import submit_dropdown_goal
+        with open(task_file) as stream:
+            for task in json.load(stream):
+                submit_dropdown_goal(ctx.runtime, **task)
     _run_start_time = time.time()
     ctx._run_start_time = _run_start_time  # expose for helper functions
 
@@ -27017,6 +27026,11 @@ def run() -> int:
                 _log("Agent", f"Shutdown requested at step {step} — saving state")
                 break
 
+            if task_file:
+                from strategies.dropdown_tasks import task_nodes
+                if all(n.status.value in {"SUCCESS", "FAILED"} for n in task_nodes(ctx.runtime)):
+                    _set_termination_reason(ctx, "task_goals_completed")
+                    break
             ctx._current_step = step
             _maybe_schedule_context_refresh(ctx)
             if getattr(ctx, "_pending_context_refresh", False):

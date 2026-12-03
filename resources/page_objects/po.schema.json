@@ -317,6 +317,156 @@
           "maximum": 1
         }
       }
+    },
+    {
+      "title": "Observed custom Dropdown PO",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "component_type",
+        "tags",
+        "description",
+        "features",
+        "parameters",
+        "locators",
+        "steps",
+        "preconditions",
+        "postconditions",
+        "source_trace_id",
+        "confidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "name": {
+          "const": "Dropdown"
+        },
+        "component_type": {
+          "const": "dropdown"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "root_tag",
+            "trigger_tag",
+            "semantic_label",
+            "shape",
+            "menu_structure"
+          ],
+          "properties": {
+            "root_tag": {
+              "type": "string"
+            },
+            "trigger_tag": {
+              "type": "string"
+            },
+            "semantic_label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "shape": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "menu_structure": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tag",
+                "role",
+                "option_shapes"
+              ],
+              "properties": {
+                "tag": {
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "dialog",
+                    "listbox",
+                    "menu"
+                  ]
+                },
+                "option_shapes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": {
+          "const": [
+            "option"
+          ]
+        },
+        "locators": {
+          "const": {
+            "anchor": ":scope > observed-trigger",
+            "option": "aria-controls > named-child({{option}})"
+          }
+        },
+        "steps": {
+          "const": [
+            {
+              "action": "click",
+              "target": "anchor"
+            },
+            {
+              "action": "click",
+              "target": "option",
+              "option": "{{option}}"
+            }
+          ]
+        },
+        "preconditions": {
+          "const": [
+            "component-compatible",
+            "anchor-visible",
+            "dropdown-closed",
+            "option-differs",
+            "no-visible-errors"
+          ]
+        },
+        "postconditions": {
+          "const": [
+            "selected-option-matches",
+            "dropdown-closed",
+            "same-page",
+            "no-visible-errors"
+          ]
+        },
+        "source_trace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1
+        }
+      }
     }
   ]
 }

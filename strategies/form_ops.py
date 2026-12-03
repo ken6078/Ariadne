@@ -710,6 +710,26 @@ _INLINE_CREATE_GENERIC_RECIPE = [
 _CREATE_ACTION_RE = re.compile(r"^(create|new|add)\b[\w ]{0,20}$", re.IGNORECASE)
 
 
+def _execute_widget_plan(driver, memory, signature, selector, value, default_steps):
+    """Consult existing component memory before a generic inline probe."""
+    remembered = memory.suggest(signature) if memory is not None else None
+    remembered = remembered if remembered and remembered.steps else None
+    steps = remembered.steps if remembered else default_steps
+    try:
+        result = driver.execute_interaction_steps(selector, value, steps)
+        extra = getattr(result, "extra", {}) or {}
+        failed = not result.success or extra.get("step_errors") or extra.get("has_api_failure")
+    except Exception:
+        if not remembered:
+            raise
+        failed = True
+    if remembered and failed:
+        memory.remember_failure(signature, remembered.recipe_type)
+        result = driver.execute_interaction_steps(selector, value, default_steps)
+        steps = default_steps
+    return result, steps
+
+
 def _scan_create_actions(driver: Any, memory: Any, *, max_probes: int = 6,
                          max_creates: int = 3) -> int:
     """Probe 'Create/New/Add X' action affordances (agilefant's Create-story caption,
@@ -751,8 +771,10 @@ def _scan_create_actions(driver: Any, memory: Any, *, max_probes: int = 6,
             continue
         probes += 1
         try:
-            res = driver.execute_interaction_steps(
-                sel, "New" + secrets_token(), _INLINE_CREATE_GENERIC_RECIPE)
+            sig = build_component_signature(field_type="create_action", semantic_role="UNKNOWN",
+                                            selector=sel, label_text=txt[:20])
+            res, used_steps = _execute_widget_plan(driver, memory, sig, sel,
+                                                   "New" + secrets_token(), _INLINE_CREATE_GENERIC_RECIPE)
         except Exception:
             continue
         saves = [r for r in ((getattr(res, "extra", {}) or {}).get("api_requests") or [])
@@ -767,7 +789,7 @@ def _scan_create_actions(driver: Any, memory: Any, *, max_probes: int = 6,
                         field_type="create_action", semantic_role="UNKNOWN",
                         selector=sel, label_text=txt[:20])
                     memory.remember_success(sig, "step_plan", source="probe",
-                                            steps=_INLINE_CREATE_GENERIC_RECIPE,
+                                            steps=used_steps,
                                             notes="create action: real-click->new row->type->Enter")
                 except Exception:
                     pass
@@ -1040,7 +1062,9 @@ def _scan_inline_edit_widget(driver: Any, memory: Any, *, value_fn=None,
         probes += 1
         val = (value_fn(txt) if value_fn else _default_inline_value(txt))
         try:
-            res = driver.execute_interaction_steps(sel, val, _INLINE_EDIT_GENERIC_RECIPE)
+            sig = build_component_signature(field_type="inline_edit_cell", semantic_role="UNKNOWN",
+                                            selector=sel, label_text=txt[:20])
+            res, used_steps = _execute_widget_plan(driver, memory, sig, sel, val, _INLINE_EDIT_GENERIC_RECIPE)
         except Exception:
             continue
         saves = [r for r in ((getattr(res, "extra", {}) or {}).get("api_requests") or [])
@@ -1055,7 +1079,7 @@ def _scan_inline_edit_widget(driver: Any, memory: Any, *, value_fn=None,
                         field_type="inline_edit_cell", semantic_role="UNKNOWN",
                         selector=sel, label_text=txt[:20])
                     memory.remember_success(sig, "step_plan", source="probe",
-                                            steps=_INLINE_EDIT_GENERIC_RECIPE,
+                                            steps=used_steps,
                                             notes="inline-edit: click cell->spawned editor->blur")
                 except Exception:
                     pass
@@ -1497,6 +1521,7 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                     "signature": signature,
                     "recipe_type": normalize_recipe_type(remembered.recipe_type),
                     "source": remembered.source,
+                    "steps": remembered.steps,
                 }
                 _log("CompMem", f"{ff.selector}: reuse {remembered.recipe_type} (conf={remembered.confidence:.2f})")
                 continue
@@ -1888,6 +1913,8 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
             pair["resource_refs"] = [canonicalize_semantic_role(ff.semantic_role)]
         if recipe_type == "native_select" or ff.field_type == "select":
             pair["type"] = "select"
+        if recipe_type == "step_plan":
+            pair["steps"] = _recipe_audit.get(ff.selector, {}).get("steps") or []
         if recipe_type == "type_enter":
             pair["press_enter"] = True
         if recipe_type == "code_editor_ace":
@@ -1926,16 +1953,37 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                 _sd = None  # page not accessible (mock driver), skip
 
         # Separate special interaction recipes from ordinary fill_many.
-        fill_many_pairs = [p for p in pairs if not p.get("code_editor")]
+        step_pairs = [p for p in pairs if "steps" in p]
+        failed_recipe_selectors = set()
+        step_api_requests = []
+        for pair in step_pairs:
+            try:
+                step_result = ctx.runtime.browser.execute_interaction_steps(pair["selector"], pair["value"], pair["steps"])
+                step_extra = getattr(step_result, "extra", {}) or {}
+                step_api_requests.extend(step_extra.get("api_requests", []))
+                if not pair["steps"] or not step_result.success or step_extra.get("step_errors") or step_extra.get("has_api_failure"):
+                    raise ValueError("Learned interaction plan failed")
+            except Exception:
+                failed_recipe_selectors.add(pair["selector"])
+                audit = _recipe_audit[pair["selector"]]
+                if _component_memory:
+                    _component_memory.remember_failure(audit["signature"], audit["recipe_type"])
+        fill_many_pairs = [p for p in pairs if not p.get("code_editor")
+                           and ("steps" not in p or p["selector"] in failed_recipe_selectors)]
         enter_pairs = [p for p in fill_many_pairs if p.get("press_enter")]
         fill_many_pairs = [p for p in fill_many_pairs if not p.get("press_enter")]
-        ce_pairs = [p for p in pairs if p.get("code_editor")]
+        ce_pairs = [p for p in pairs if p.get("code_editor") and "steps" not in p]
 
         _budget_check(ctx, "before fill_many")
         result = ctx.runtime.browser.execute(ActionCommand(
             goal_id="fill_form", action_name="fill_many",
             params={"pairs": fill_many_pairs},
         )) if fill_many_pairs else type('R', (), {'extra': {}})()
+        if step_api_requests:
+            result.extra.setdefault("api_requests", []).extend(step_api_requests)
+            result.extra["has_api_failure"] = result.extra.get("has_api_failure", False) or any(
+                getattr(cr, "failed", False) or getattr(cr, "status", 0) >= 400 for cr in step_api_requests
+            )
 
         try:
             if enter_pairs:
@@ -1954,6 +2002,7 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
             _log("CompMem", f"type+Enter recipe failed: {e}")
             if _component_memory:
                 for pair in enter_pairs:
+                    failed_recipe_selectors.add(pair["selector"])
                     audit = _recipe_audit.get(pair["selector"])
                     if audit:
                         _component_memory.remember_failure(audit["signature"], audit["recipe_type"])
@@ -1964,6 +2013,7 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                 try:
                     _fill_code_editor_pairs(page, [cep])
                 except Exception as e:
+                    failed_recipe_selectors.add(cep["selector"])
                     _log("CodeEditor", f"Failed to fill {cep['code_editor']} editor {cep['selector']}: {e}")
                     if _component_memory:
                         audit = _recipe_audit.get(cep["selector"])
@@ -1979,6 +2029,8 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
 
         if _component_memory:
             for pair in pairs:
+                if pair["selector"] in failed_recipe_selectors:
+                    continue
                 audit = _recipe_audit.get(pair["selector"])
                 if not audit:
                     continue
@@ -1988,6 +2040,7 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
                     audit["signature"],
                     audit["recipe_type"],
                     source=audit["source"],
+                    steps=audit.get("steps"),
                 )
 
         # Input-awareness: lightweight diff analysis for fill actions.
