@@ -8,6 +8,10 @@ application under test (AUT).
 
 It is given no site map, no route list and no hand-written script.
 
+An opt-in [automatic Page Object PoC](docs/page_objects/README.md) records and
+reuses validated component interactions. See [RESULT.md](RESULT.md) for actual
+browser traces, paired experiments and scope limitations.
+
 **Handing this project over?** [DOCS.md](docs/DOCS.md) maps every document to current / reference / historical, and lists the three things newcomers trip over.
 
 ---

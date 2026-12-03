@@ -49,3 +49,33 @@ build/
 error_state.png
 
 key.sh
+
+# Generated experiment outputs stay local, including reports and summaries.
+/RESULT.md
+/experiments/*/PREVIOUS_RESULT.md
+/docs/experiments/context_po/*
+!/docs/experiments/context_po/*.md
+!/docs/experiments/context_po/.gitignore
+/docs/experiments/context_po/PREVIOUS_RESULT.md
+/docs/experiments/dropdown_comparison/*
+!/docs/experiments/dropdown_comparison/*.md
+!/docs/experiments/dropdown_comparison/.gitignore
+/docs/experiments/dropdown_comparison/PREVIOUS_RESULT.md
+/docs/experiments/dropdown_failures/*
+!/docs/experiments/dropdown_failures/*.md
+!/docs/experiments/dropdown_failures/.gitignore
+/docs/experiments/dropdown_failures/PREVIOUS_RESULT.md
+/docs/experiments/dropdown_po/*
+!/docs/experiments/dropdown_po/*.md
+!/docs/experiments/dropdown_po/.gitignore
+/docs/experiments/dropdown_po/PREVIOUS_RESULT.md
+/docs/experiments/po_reuse/*
+!/docs/experiments/po_reuse/*.md
+!/docs/experiments/po_reuse/.gitignore
+/docs/experiments/po_reuse/PREVIOUS_RESULT.md
+/docs/experiments/full_agent_context_po/*
+!/docs/experiments/full_agent_context_po/*.md
+!/docs/experiments/full_agent_context_po/.gitignore
+/docs/experiments/full_agent_context_po/PREVIOUS_RESULT.md
+/docs/page_objects/evidence/
+/docs/page_objects/date_picker_evidence/

@@ -119,6 +119,10 @@ class PlaywrightDriver(BrowserPort):
         # Captured just before a recovery-driven close(), so the next start()
         # can restore cookies/localStorage instead of logging the AUT out.
         self._pending_storage_state: Optional[Dict[str, Any]] = None
+        # Fully opt-in: baseline performs no PO observation or persistence.
+        from core.page_objects import POConfig, PageObjectRuntime
+        po_config = POConfig.from_env()
+        self.page_objects = PageObjectRuntime(self, po_config) if po_config.active else None
 
     # -- Network interception helpers --
 
@@ -669,6 +673,11 @@ class PlaywrightDriver(BrowserPort):
         return self._handles.page
 
     def execute(self, action: ActionCommand) -> ActionResult:
+        if self.page_objects is not None:
+            return self.page_objects.execute(action, self._execute)
+        return self._execute(action)
+
+    def _execute(self, action: ActionCommand) -> ActionResult:
         self.start()
         assert self._handles is not None
         page = self._handles.page
@@ -719,13 +728,24 @@ class PlaywrightDriver(BrowserPort):
                     pass
                 return ActionResult(success=True, observation=f"hovered:{selector}")
 
+            if action_name == "press":
+                selector = str(params.get("selector") or "")
+                key = str(params.get("key") or "")
+                if not selector or not key:
+                    return ActionResult(success=False, observation="missing selector or key", error="missing selector or key")
+                page.press(selector, key)
+                self._wait_networkidle(timeout_ms=3000)
+                captured = self.drain_captured_requests()
+                return ActionResult(success=True, observation=f"pressed:{selector}", extra={"api_requests": captured})
+
             if action_name in {"fill", "type", "input"}:
                 selector = str(params.get("selector") or params.get("target") or "")
                 value = str(params.get("value") or params.get("text") or "")
                 if not selector:
                     return ActionResult(success=False, observation="missing selector", error="missing selector")
                 page.fill(selector, value)
-                self._commit_field_events(page, selector)
+                if params.get("commit_events", True):
+                    self._commit_field_events(page, selector)
                 self._wait_networkidle(timeout_ms=3000)
                 captured = self.drain_captured_requests()
                 result = ActionResult(

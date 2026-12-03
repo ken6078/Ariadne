@@ -1118,8 +1118,26 @@ def _apply_type_enter_recipes(ctx: 'AgentContext', enter_pairs: List[Dict[str, s
         return
     for pair in enter_pairs:
         sel, val = pair["selector"], pair["value"]
-        page.fill(sel, val)
-        page.press(sel, "Enter")
+        po_runtime = getattr(ctx.runtime.browser, "page_objects", None)
+        if po_runtime is not None:
+            # Keep planning and data selection with the original strategy. The PO
+            # owns only this local interaction; failure returns to the old recipe.
+            plan = getattr(ctx, "plan", None) or []
+            task_id = str(getattr(ctx, "_po_task_id", "") or
+                          (getattr(plan[0], "goal", "") if plan else "") or "fill_form")
+            resource_refs = pair.get("resource_refs", [])
+            if po_runtime.try_reuse(sel, val, task_id, resource_refs):
+                _log("PO", f"validated type-and-commit reuse for {sel}")
+                continue
+            for action_name, params in (("fill", {"selector": sel, "value": val, "commit_events": False}),
+                                        ("press", {"selector": sel, "key": "Enter"})):
+                params["resource_refs"] = resource_refs
+                result = ctx.runtime.browser.execute(ActionCommand(task_id, action_name, params))
+                if not result.success:
+                    raise RuntimeError(f"type-and-Enter {action_name} failed")
+        else:
+            page.fill(sel, val)
+            page.press(sel, "Enter")
         _log("CompMem", f"type+Enter recipe executed for {sel}")
     try:
         waiter = getattr(ctx.runtime.browser, "_wait_networkidle", None)
@@ -1847,6 +1865,9 @@ def _fill_form_fields(ctx: AgentContext, state: Dict[str, Any],
             _resource_pool_add(ctx, _identity_role_key(ff), value)
 
         pair: Dict[str, str] = {"selector": ff.selector, "value": value}
+        if source == "resource_reuse":
+            # Trace resource types, never pool contents or credential values.
+            pair["resource_refs"] = [canonicalize_semantic_role(ff.semantic_role)]
         if recipe_type == "native_select" or ff.field_type == "select":
             pair["type"] = "select"
         if recipe_type == "type_enter":
