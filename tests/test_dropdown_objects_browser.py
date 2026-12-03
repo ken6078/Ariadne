@@ -214,3 +214,73 @@ def test_production_reasoning_uses_planning_goal_and_preserves_baseline(
     assert node.status == PlanningStatus.SUCCESS
     assert ctx._dropdown_last_result["completed"]
     assert browser.page.locator("#first [title]").get_attribute("title") == "Review"
+
+
+def task_context(driver, monkeypatch, memory_enabled=True, po_enabled=True):
+    from agent_framework import TaskGraph, TaskOrchestrator, ResourcePool
+    from core.component_memory import ComponentInteractionMemory
+    graph = TaskGraph()
+    runtime = SimpleNamespace(browser=driver, planning_tree=graph,
+                              orchestrator=TaskOrchestrator(graph, ResourcePool()))
+    ctx = SimpleNamespace(runtime=runtime, _loop_ctx=SimpleNamespace(
+        component_memory=ComponentInteractionMemory()))
+    original = driver.execute
+    def execute(command):
+        if command.action_name == "navigate":
+            driver.page.set_content(HTML)
+            return SimpleNamespace(success=True)
+        return original(command)
+    monkeypatch.setattr(driver, "execute", execute)
+    monkeypatch.setenv("COMPONENT_MEMORY_ENABLED", "1" if memory_enabled else "0")
+    if not po_enabled:
+        driver.page_objects = None
+    return ctx
+
+
+def run_task(ctx, goal, option="Done"):
+    from strategies.dropdown_tasks import submit_dropdown_goal, execute_pending_dropdown_goal
+    # Use one visible matching component, as the real task does.
+    original_label = "Choose destination"
+    ctx.runtime.browser.page.evaluate("() => {}")
+    # Narrow the fixture observer to the first component; all execution is production.
+    submit_dropdown_goal(ctx.runtime, goal=goal, start_url="http://fixture/"+goal,
+                         component_label=original_label, option=option)
+    return execute_pending_dropdown_goal(ctx)
+
+
+@pytest.mark.parametrize("group", ["A", "B", "C"])
+def test_task_strategy_actual_reuse_mechanism(browser, monkeypatch, group):
+    import strategies.dropdown_tasks as tasks
+    observe = tasks.observe_dropdowns
+    monkeypatch.setattr(tasks, "observe_dropdowns", lambda page: observe(page)[:1])
+    ctx = task_context(browser, monkeypatch, memory_enabled=group!="A", po_enabled=group=="C")
+    assert run_task(ctx, "cold")
+    assert ctx._dropdown_last_result["provenance"]["mechanism"] == "exploration"
+    assert run_task(ctx, "warm", "Review")
+    record = ctx._dropdown_last_result
+    assert record["provenance"]["mechanism"] == {
+        "A":"exploration", "B":"component_memory", "C":"generated_po"}[group]
+    assert record["provenance"]["memory_attempted"] == (group=="B")
+    assert bool(ctx._loop_ctx.component_memory._entries) == (group!="A")
+
+
+def test_task_strategy_po_failure_uses_existing_memory(browser, monkeypatch):
+    import strategies.dropdown_tasks as tasks
+    observe = tasks.observe_dropdowns
+    monkeypatch.setattr(tasks, "observe_dropdowns", lambda page: observe(page)[:1])
+    ctx = task_context(browser, monkeypatch)
+    assert run_task(ctx, "cold")
+    # Fail a compatible PO before dispatch; its callback must consult real memory.
+    dropdown = browser.page_objects.dropdown
+    operation = dropdown.operation
+    def fail_replay(component, value, task, callback, replay=False):
+        if replay:
+            raise ValueError("injected replay failure")
+        return operation(component, value, task, callback, replay)
+    monkeypatch.setattr(dropdown, "operation", fail_replay)
+    assert run_task(ctx, "warm")
+    record = ctx._dropdown_last_result
+    assert record["po_outcome"]["fallback"]
+    assert record["provenance"]["mechanism"] == "component_memory"
+    assert record["provenance"]["memory_success"]
+    assert next(iter(browser.page_objects.repository.entries.values()))["failures"] == 1

@@ -1,0 +1,9 @@
+{
+  "name": "Existing Reuse",
+  "environment": {
+    "COMPONENT_MEMORY_ENABLED": "1",
+    "PO_TRACE_ENABLED": "0",
+    "PO_GENERATION_ENABLED": "0",
+    "PO_REUSE_ENABLED": "0"
+  }
+}

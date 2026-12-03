@@ -1,0 +1,2 @@
+# Keep experiment logs as research evidence despite the repository-wide log rule.
+!*.log

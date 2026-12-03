@@ -1,0 +1,9 @@
+{
+  "name": "Proposed",
+  "environment": {
+    "COMPONENT_MEMORY_ENABLED": "1",
+    "PO_TRACE_ENABLED": "1",
+    "PO_GENERATION_ENABLED": "1",
+    "PO_REUSE_ENABLED": "1"
+  }
+}

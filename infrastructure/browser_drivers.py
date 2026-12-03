@@ -555,7 +555,7 @@ class PlaywrightDriver(BrowserPort):
 
         for st in steps or []:
             op = str(st.get("op") or "")
-            sel = str(st.get("sel") or "").replace("{anchor}", anchor_selector) or active
+            sel = str(st.get("sel") or "").replace("{anchor}", anchor_selector).replace("{value}", value) or active
             val = str(st.get("val") or "").replace("{value}", value)
             ms = int(st.get("ms") or 0)
             # Each step is best-effort: a later step failing because the inline editor

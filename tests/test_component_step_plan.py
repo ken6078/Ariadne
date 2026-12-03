@@ -1454,3 +1454,22 @@ def test_inline_probe_consults_memory_and_falls_back_on_failure():
     assert calls == [DYNTABLE_PLAN, generic]
     assert used == generic and result.success
     assert memory._entries[signature.key].recipe.failure_count == 1
+
+
+def test_step_plan_substitutes_value_in_selector():
+    """Learned named-option selectors must bind the current task value."""
+    from types import SimpleNamespace
+    page = _FakePage()
+    page.evaluate = lambda *a: []
+    page.click = lambda sel, **kw: page.ops.append(("click", sel))
+    driver = object.__new__(PlaywrightDriver)
+    driver._handles = SimpleNamespace(page=page)
+    driver._wait_networkidle = lambda **kw: None
+    driver.drain_captured_requests = lambda: []
+    result = driver.execute_interaction_steps("#trigger", "Review", [
+        {"op": "click_anchor"},
+        {"op": "click", "sel": '[role="dialog"] > [name="{value}"]'},
+    ])
+    assert result.success and not result.extra["step_errors"]
+    assert page.ops == [("click", "#trigger"),
+                        ("click", '[role="dialog"] > [name="Review"]')]
