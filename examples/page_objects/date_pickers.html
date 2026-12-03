@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><title>Semantic calendar fixtures</title>
+<style>fieldset {display:inline-block;vertical-align:top} [role=grid] {display:grid;grid-template-columns:repeat(7,40px)} [hidden]{display:none!important}</style>
+<fieldset id="departure"><legend>Departure</legend>
+<input id="depart-on" aria-label="Departure date" aria-haspopup="dialog" readonly><button class="launch">Choose departure</button>
+<div role="dialog" aria-label="Departure calendar" hidden><select aria-label="Year"></select><select aria-label="Month"></select><div role="grid"></div></div>
+</fieldset>
+<fieldset id="return"><legend>Return</legend>
+<input id="homecoming" aria-label="Return date" aria-haspopup="dialog" readonly><button class="activate">Choose return</button>
+<div role="dialog" aria-label="Return calendar" hidden><select aria-label="Year"></select><select aria-label="Month"></select><div role="grid"></div></div>
+</fieldset>
+<script>
+window.calendarCoverage={opened:0,years:0,months:0,selected:0,rejected:0};
+for (const root of document.querySelectorAll('fieldset')) {
+ const input=root.querySelector('input'), dialog=root.querySelector('[role=dialog]');
+ const year=dialog.querySelector('[aria-label=Year]'), month=dialog.querySelector('[aria-label=Month]');
+ for(let y=2024;y<=2030;y++) year.add(new Option(String(y),String(y)));
+ for(let m=1;m<=12;m++) month.add(new Option(String(m),String(m)));
+ year.value='2025';month.value='1';
+ function render(){
+  const grid=dialog.querySelector('[role=grid]'); grid.replaceChildren();
+  const days=new Date(+year.value,+month.value,0).getDate();
+  for(let d=1;d<=days;d++){
+   const cell=document.createElement('button');cell.setAttribute('role','gridcell');
+   const date=year.value+'-'+month.value.padStart(2,'0')+'-'+String(d).padStart(2,'0');
+   cell.setAttribute('aria-label',date);cell.textContent=String(d);
+   cell.onclick=()=>{if(root.dataset.fail==='once'){delete root.dataset.fail;calendarCoverage.rejected++;dialog.hidden=true;return;}
+    input.value=date;dialog.hidden=true;calendarCoverage.selected++;};
+   grid.append(cell);
+  }
+ }
+ input.onclick=()=>{dialog.hidden=false;calendarCoverage.opened++;render();};
+ root.querySelector('button').onclick=()=>input.click();
+ year.onchange=()=>{calendarCoverage.years++;render();};
+ month.onchange=()=>{calendarCoverage.months++;render();};
+ render();
+}
+</script>

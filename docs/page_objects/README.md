@@ -1,13 +1,92 @@
 # Automatic Page Object PoC
 
-This additive PoC learns a **type-and-commit** component interaction from actual
+This additive PoC supports TypeAndCommit and scoped multi-step DatePicker tasks.
+The original **type-and-commit** interaction is learned from actual
 validated execution: fill an input, press Enter, and observe the new value as a
 visible line of text in its surrounding component. It rebinds the method to a
-structurally identical observed input and accepts a new value. It does not learn
-arbitrary widgets or combine business workflows.
+structurally identical observed input and accepts a new value. The DatePicker extension is described below. Arbitrary widgets and composed
+business workflows remain unsupported.
 
 See [architecture inspection](ARCHITECTURE.md), [results](../../RESULT.md), and
 [the JSON Schema](../../resources/page_objects/po.schema.json).
+
+## Multi-step DatePicker extension
+
+Run the separate Chromium demonstration and tests:
+
+```bash
+.venv/bin/python -m examples.page_objects.evaluate_dates --trials 5 --output /tmp/calendar-po-demo
+.venv/bin/python -m pytest tests/test_date_picker_objects.py tests/test_date_picker_objects_browser.py -q
+```
+
+Use an empty output directory. The fixture has two DatePickers discovered by the
+existing structured observer, with different selectors and dates. Five paired
+trials alternate baseline/PO order with fresh browser contexts and repositories.
+Timing covers the two operations after navigation, including recording, binding,
+validation and storage; browser startup/navigation are excluded. Each operation's
+time is also saved. These are repeated trials of one fixture family, not evidence
+of cross-library generalization. Actual artifacts are in
+[date_picker_evidence](date_picker_evidence/metrics.json).
+
+`core/date_picker_objects.py` provides the analyzer, generator and runtime used by
+`PageObjectRuntime.date_picker`. The shared `TraceAnalyzer` and `POGenerator`
+dispatch traces with `component_type: date-picker` to this extension. Existing
+TypeAndCommit definitions, execution and quarantine remain supported.
+
+The strategy adapter `_apply_date_picker_recipe(ctx, selector, date, explore)`
+accepts an anchor chosen by the observer, a planner/resource-selected ISO date,
+and the original exploration callback. It uses the current plan's goal ID (or
+`ctx._po_task_id`) and passes it to `explore(task_id)`. For direct runtime use:
+
+```python
+runtime.date_picker.select_date(
+    observed_selector, "2026-12-03", task_id,
+    explore=lambda: original_exploration(task_id),
+)
+```
+
+The callback must issue each actual interaction via `browser.execute(ActionCommand(...))`.
+The adapter adds no calendar steps. The example's exploration routine is a
+fixture-specific test task, separate from the application-independent generator.
+No existing Angular model-fill or direct DOM date routines are changed or
+silently instrumented. A production strategy must supply its actual exploration
+routine at this adapter; broad autonomous calendar discovery is outside this PoC.
+
+Supported semantics are an input with `aria-haspopup="dialog"` inside a fieldset
+or `role=group`, one component-local `role=dialog`, native selects labelled
+`Year` / `Month`, and date cells with `role=gridcell` and an ISO-date accessible
+name. The input displays the committed ISO date. Portalled dialogs, localized
+labels/formats, next/previous month navigation and custom selects are unsupported.
+These are explicit widget-semantic limits, not application selectors or rules.
+
+A task scope supplies grouping; the analyzer verifies the DOM sequence boundaries:
+closed calendar with a differing date → opening click → observed year/month
+select operations → date-cell click → closed calendar with the selected date.
+It requires 3–32 consecutive steps, a consistent task/component/page, matching
+before/after state continuity, successful executor/API evidence and semantic
+postconditions at every step. Unsupported actions, incomplete scopes and failed
+attempts are retained with `accepted: false` and cannot generate definitions.
+The requested date is checked against actual observed year/month values and cell
+labels before those values become parameter placeholders. No steps are added.
+
+Definitions contain semantic tags, ordered observed steps, a `date` parameter,
+preconditions, postconditions and source trace ID. Year/month values are derived
+from the new ISO date at replay time. Definitions contain no source instance IDs,
+CSS classes, concrete dates or application selectors. Structural matching ignores
+calendar options/cells whose number changes by month; it retains the component
+shell and observed calendar controls. Matching remains conservative equality.
+Each action binds a unique live element by its current semantic role/label,
+assigns a transient selector for the existing executor, then removes that binding.
+The same definition can therefore bind another component's current DOM.
+
+Replay stops on execution or validation failure, persists a failed reuse result,
+quarantines the definition, and invokes the original callback. It invents no
+reset/close/rollback operations; recovery from a partially open calendar belongs
+to that original routine. Successful fallback never clears quarantine. Successful
+replay is recorded without generating another PO. `last_outcome` reports replay,
+fallback and final completion. Record-only, generation-only and reuse-only modes
+use the same existing flags. Sensitive components retain redacted action records
+and cannot generate or replay POs.
 
 ## Run the demonstration
 
@@ -68,7 +147,7 @@ bypass the form supervisor, sitemap or coverage feedback.
 The PO's `anchor: :scope` locator means the **current observed input**, uniquely
 resolved by the runtime. Source selectors are retained in traces. Input type,
 role, component root tag/role and ordered child-tag shape must match exactly;
-instance IDs and names are not matching requirements. The schema permits only
+instance IDs and names are not matching requirements. The TypeAndCommit schema branch permits only
 fill and Enter, with a `value` placeholder. The source fill's extra-event policy
 is preserved in `fill_commit_events`, so replay does not add input/change events
 that were absent from the original recipe.
@@ -122,7 +201,7 @@ Generation accuracy is assessed separately in `evidence/manual-review.json`.
 
 ## Deliberate limits
 
-Only the type-and-Enter strategy automatically consults the repository. All
+The type-and-Enter strategy and explicit DatePicker adapter consult the repository. All
 commands through `execute` are recorded, but unsupported actions are unvalidated
 and cannot generate a PO. `fill_many` remains one command; its constituent fills
 are not individual traces. Existing direct `page.*` calls elsewhere and internal
@@ -130,7 +209,7 @@ are not individual traces. Existing direct `page.*` calls elsewhere and internal
 boundary is future work, not an implemented claim.
 
 Matching is structural and strict. There is no semantic LLM abstraction, fuzzy
-locator repair, nested-widget inference, datepicker learning, parameter type
+locator repair, nested-widget inference, general widget parameter type
 inference, cross-page composition or automatic database dependency planning.
 The recognized input pattern needs no semantic LLM call; unsupported traces are
 rejected rather than passed to a model to guess missing behavior.

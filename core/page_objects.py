@@ -1,4 +1,4 @@
-"""Opt-in evidence-backed Page Objects; deliberately limited to type-and-commit.
+"""Opt-in evidence-backed Page Objects; type-and-commit and scoped calendar operations.
 
 No browser, planner, resource pool or coverage implementation is replaced. Raw
 input values exist only in transient memory, never in serialized evidence.
@@ -28,6 +28,12 @@ _SECRET = re.compile(r"password|passwd|secret|token|auth|credential|api.?key|cre
 def validate_po(po: dict) -> None:
     from jsonschema import Draft202012Validator
     Draft202012Validator(json.loads(SCHEMA_PATH.read_text())).validate(po)
+    if po.get("component_type") == "date-picker":
+        from jsonschema import ValidationError
+        targets = [step["target"] for step in po["steps"]]
+        if targets[0] != "anchor" or targets[-1] != "date" or any(
+                target not in {"year", "month"} for target in targets[1:-1]):
+            raise ValidationError("DatePicker steps must open, adjust year/month, then select date")
 
 
 def _write(path: Path, data: Any) -> None:
@@ -93,7 +99,8 @@ class TraceRecorder:
     def action(self, *, action: str, task_id: str, selector: str, before: dict | None,
                after: dict | None, page_before: str, page_after: str, success: bool,
                validated: bool, parameterized: bool, sensitive: bool, resource_refs: list[str], key: str = "",
-               commit_events: bool = True, component_id: str = "") -> dict:
+               commit_events: bool = True, component_id: str = "",
+               binding: dict | None = None, parameters: dict | None = None) -> dict:
         self.sequence += 1
         def state(probe):
             return {k: v for k, v in (probe or {}).items() if k not in {"component_id", "sensitive"}}
@@ -110,6 +117,11 @@ class TraceRecorder:
             "sensitive": sensitive,
             "component_id": component_id if not sensitive else "[redacted]",
         }
+        if binding is not None and not sensitive:
+            record["binding"] = binding
+            record["target"] = binding["kind"]
+        if parameters is not None and not sensitive:
+            record["parameters"] = parameters
         if action == "press":
             record["key"] = key if key == "Enter" else "unsupported"
         if action == "fill":
@@ -121,9 +133,12 @@ class TraceRecorder:
 
 
 class TraceAnalyzer:
-    """Recognize only an evidenced, contiguous, same-component fill/Enter commit."""
+    """Recognize evidenced contiguous component operations; dispatch calendars separately."""
     @staticmethod
     def qualifies(trace: dict) -> bool:
+        if trace.get("component_type") == "date-picker":
+            from core.date_picker_objects import DatePickerAnalyzer
+            return DatePickerAnalyzer.qualifies(trace)
         actions = trace.get("actions", [])
         if len(actions) != 2 or [a["action"] for a in actions] != ["fill", "press"]:
             return False
@@ -145,6 +160,9 @@ class TraceAnalyzer:
 class POGenerator:
     @staticmethod
     def generate(trace: dict) -> dict | None:
+        if trace.get("component_type") == "date-picker":
+            from core.date_picker_objects import DatePickerGenerator
+            return DatePickerGenerator.generate(trace)
         if not TraceAnalyzer.qualifies(trace):
             return None
         features = trace["actions"][0]["before"]["features"]
@@ -185,12 +203,13 @@ class PORepository:
                 if (not tags or set(tags) <= set(e["definition"]["tags"]))
                 and (not component_type or component_type == e["definition"]["component_type"])]
 
-    def match(self, features: dict) -> dict | None:
+    def match(self, features: dict, component_type: str = "type-and-commit") -> dict | None:
         # Conservative structural equality; different IDs/names are deliberately
         # absent from features, but different component layouts are not guessed.
         for e in self.entries.values():
             po = e["definition"]
-            if not e["unreliable"] and po["confidence"] >= 0.9 and po["features"] == features:
+            if (not e["unreliable"] and po["confidence"] >= 0.9 and po["features"] == features
+                    and po["component_type"] == component_type):
                 return po
         return None
 
@@ -211,6 +230,8 @@ class PageObjectRuntime:
         self._pending: dict | None = None
         self._replaying = False
         self._validation: dict[int, bool] = {}
+        from core.date_picker_objects import DatePickerRuntime
+        self.date_picker = DatePickerRuntime(self)
 
     def probe(self, selector: str, value: str = "") -> dict | None:
         try:
@@ -227,6 +248,8 @@ class PageObjectRuntime:
         return hashlib.sha256(self.driver.page.url.encode()).hexdigest()[:16]
 
     def execute(self, command: ActionCommand, execute):
+        if self.date_picker.context is not None:
+            return self.date_picker.execute(command, execute)
         action = command.action_name.lower()
         selector = str(command.params.get("selector") or command.params.get("target") or "")
         value = str(command.params.get("value", command.params.get("text", "")))

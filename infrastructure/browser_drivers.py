@@ -808,7 +808,9 @@ class PlaywrightDriver(BrowserPort):
                     return ActionResult(success=False, observation="missing selector", error="missing selector")
                 page.select_option(selector, value)
                 self._wait_networkidle(timeout_ms=3000)
-                return ActionResult(success=True, observation=f"selected:{selector}={value}")
+                captured = self.drain_captured_requests()
+                return ActionResult(success=True, observation=f"selected:{selector}={value}",
+                                    extra={"api_requests": captured})
 
             if action_name in {"screenshot", "snap"}:
                 path = str(params.get("path") or "playwright-shot.png")

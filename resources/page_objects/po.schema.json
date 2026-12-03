@@ -1,132 +1,322 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Evidence-backed type-and-commit Page Object (PoC)",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "id",
-    "name",
-    "component_type",
-    "tags",
-    "description",
-    "features",
-    "parameters",
-    "locators",
-    "steps",
-    "preconditions",
-    "postconditions",
-    "source_trace_id",
-    "confidence",
-    "fill_commit_events"
-  ],
-  "properties": {
-    "id": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{16}$"
-    },
-    "name": {
-      "const": "TypeAndCommit"
-    },
-    "component_type": {
-      "const": "type-and-commit"
-    },
-    "tags": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "minItems": 1,
-      "uniqueItems": true
-    },
-    "description": {
-      "type": "string"
-    },
-    "features": {
+  "title": "Evidence-backed component Page Objects",
+  "oneOf": [
+    {
+      "title": "Evidence-backed type-and-commit Page Object (PoC)",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "tag",
-        "type",
-        "role",
-        "root_tag",
-        "root_role",
-        "shape"
+        "id",
+        "name",
+        "component_type",
+        "tags",
+        "description",
+        "features",
+        "parameters",
+        "locators",
+        "steps",
+        "preconditions",
+        "postconditions",
+        "source_trace_id",
+        "confidence",
+        "fill_commit_events"
       ],
       "properties": {
-        "tag": {
-          "type": "string"
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
         },
-        "type": {
-          "type": "string"
+        "name": {
+          "const": "TypeAndCommit"
         },
-        "role": {
-          "type": "string"
+        "component_type": {
+          "const": "type-and-commit"
         },
-        "root_tag": {
-          "type": "string"
-        },
-        "root_role": {
-          "type": "string"
-        },
-        "shape": {
+        "tags": {
           "type": "array",
           "items": {
             "type": "string"
-          }
-        }
-      }
-    },
-    "parameters": {
-      "const": [
-        "value"
-      ]
-    },
-    "locators": {
-      "const": {
-        "anchor": ":scope"
-      }
-    },
-    "steps": {
-      "const": [
-        {
-          "action": "fill",
-          "target": "anchor",
-          "value": "{{value}}"
+          },
+          "minItems": 1,
+          "uniqueItems": true
         },
-        {
-          "action": "press",
-          "target": "anchor",
-          "key": "Enter"
+        "description": {
+          "type": "string"
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tag",
+            "type",
+            "role",
+            "root_tag",
+            "root_role",
+            "shape"
+          ],
+          "properties": {
+            "tag": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "root_tag": {
+              "type": "string"
+            },
+            "root_role": {
+              "type": "string"
+            },
+            "shape": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "parameters": {
+          "const": [
+            "value"
+          ]
+        },
+        "locators": {
+          "const": {
+            "anchor": ":scope"
+          }
+        },
+        "steps": {
+          "const": [
+            {
+              "action": "fill",
+              "target": "anchor",
+              "value": "{{value}}"
+            },
+            {
+              "action": "press",
+              "target": "anchor",
+              "key": "Enter"
+            }
+          ]
+        },
+        "preconditions": {
+          "const": [
+            "anchor-visible",
+            "anchor-editable",
+            "component-compatible",
+            "no-visible-errors"
+          ]
+        },
+        "postconditions": {
+          "const": [
+            "committed-value-visible",
+            "commit-changed-state",
+            "same-page",
+            "no-visible-errors"
+          ]
+        },
+        "source_trace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1
+        },
+        "fill_commit_events": {
+          "type": "boolean"
         }
-      ]
+      }
     },
-    "preconditions": {
-      "const": [
-        "anchor-visible",
-        "anchor-editable",
-        "component-compatible",
-        "no-visible-errors"
-      ]
-    },
-    "postconditions": {
-      "const": [
-        "committed-value-visible",
-        "commit-changed-state",
-        "same-page",
-        "no-visible-errors"
-      ]
-    },
-    "source_trace_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "confidence": {
-      "type": "number",
-      "minimum": 0.9,
-      "maximum": 1
-    },
-    "fill_commit_events": {
-      "type": "boolean"
+    {
+      "title": "Observed semantic DatePicker PO",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "component_type",
+        "tags",
+        "description",
+        "features",
+        "parameters",
+        "locators",
+        "steps",
+        "preconditions",
+        "postconditions",
+        "source_trace_id",
+        "confidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "name": {
+          "const": "DatePicker"
+        },
+        "component_type": {
+          "const": "date-picker"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tag",
+            "type",
+            "role",
+            "root_tag",
+            "root_role",
+            "shape"
+          ],
+          "properties": {
+            "tag": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "root_tag": {
+              "type": "string"
+            },
+            "root_role": {
+              "type": "string"
+            },
+            "shape": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "parameters": {
+          "const": [
+            "date"
+          ]
+        },
+        "locators": {
+          "const": {
+            "anchor": ":scope",
+            "year": "semantic-year",
+            "month": "semantic-month",
+            "date": "semantic-date"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 32,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "target"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "click"
+                  },
+                  "target": {
+                    "enum": [
+                      "anchor",
+                      "date"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "target",
+                  "value"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "select_option"
+                  },
+                  "target": {
+                    "const": "year"
+                  },
+                  "value": {
+                    "const": "{{year}}"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "target",
+                  "value"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "select_option"
+                  },
+                  "target": {
+                    "const": "month"
+                  },
+                  "value": {
+                    "const": "{{month}}"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "preconditions": {
+          "const": [
+            "anchor-visible",
+            "component-compatible",
+            "calendar-closed",
+            "date-differs",
+            "no-visible-errors"
+          ]
+        },
+        "postconditions": {
+          "const": [
+            "selected-date-matches",
+            "calendar-closed",
+            "same-page",
+            "no-visible-errors"
+          ]
+        },
+        "source_trace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1
+        }
+      }
     }
-  }
+  ]
 }

@@ -1110,6 +1110,24 @@ def _fill_code_editor_pairs(page: Any, ce_pairs: List[Dict[str, str]]) -> None:
         _log("CodeEditor", f"Filled {ce_type} editor: {sel}")
 
 
+def _apply_date_picker_recipe(ctx: 'AgentContext', selector: str, value: str, explore) -> bool:
+    """Offer an already chosen calendar task to PO reuse, then exploration.
+
+    The strategy keeps its observer, plan, resource value and original routine.
+    `explore(task_id)` dispatches the actual operations via browser.execute;
+    this adapter supplies no calendar actions or application-specific selectors.
+    """
+    plan = getattr(ctx, "plan", None) or []
+    task_id = str(getattr(ctx, "_po_task_id", "") or
+                  (getattr(plan[0], "goal", "") if plan else "") or "fill_form")
+    browser = ctx.runtime.browser
+    runtime = getattr(browser, "page_objects", None)
+    if runtime is not None:
+        return runtime.date_picker.select_date(selector, value, task_id, lambda: explore(task_id))
+    explore(task_id)
+    return browser.page.locator(selector).input_value() == value
+
+
 def _apply_type_enter_recipes(ctx: 'AgentContext', enter_pairs: List[Dict[str, str]]) -> None:
     if not enter_pairs:
         return
