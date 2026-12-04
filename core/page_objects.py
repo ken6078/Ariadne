@@ -100,7 +100,7 @@ class TraceRecorder:
                after: dict | None, page_before: str, page_after: str, success: bool,
                validated: bool, parameterized: bool, sensitive: bool, resource_refs: list[str], key: str = "",
                commit_events: bool = True, component_id: str = "",
-               binding: dict | None = None, parameters: dict | None = None, api_evidence: list | None = None) -> dict:
+               binding: dict | None = None, parameters: dict | None = None, api_evidence: list | None = None, application_failure: bool = False) -> dict:
         self.sequence += 1
         def state(probe):
             return {k: v for k, v in (probe or {}).items() if k not in {"component_id", "sensitive"}}
@@ -119,6 +119,7 @@ class TraceRecorder:
         }
         if api_evidence is not None and not sensitive:
             record["api_evidence"] = api_evidence
+            record["application_failure"] = application_failure
         if binding is not None and not sensitive:
             record["binding"] = binding
             record["target"] = binding["kind"]
@@ -188,12 +189,18 @@ class POGenerator:
 
 
 class PORepository:
-    """Single-process JSON storage; replay failure quarantines a definition."""
+    """Single-process storage with context-scoped exclusions and retained lineage."""
     def __init__(self, directory: Path):
         self.path = Path(directory) / "repository.json"
         self.entries = json.loads(self.path.read_text()) if self.path.exists() else {}
         for entry in self.entries.values():
             validate_po(entry["definition"])
+            entry.setdefault("bindings", {})
+            # Legacy quarantine did not establish definition defects. Preserve it
+            # as history, then permit revalidation under the scoped policy.
+            if entry.get("unreliable") and not entry.get("definition_defects"):
+                entry["legacy_unreliable"] = True
+                entry["unreliable"] = False
 
     def save(self, po: dict) -> None:
         validate_po(po)
@@ -211,22 +218,48 @@ class PORepository:
                 if (not tags or set(tags) <= set(e["definition"]["tags"]))
                 and (not component_type or component_type == e["definition"]["component_type"])]
 
-    def match(self, features: dict, component_type: str = "type-and-commit") -> dict | None:
-        # Conservative structural equality; different IDs/names are deliberately
-        # absent from features, but different component layouts are not guessed.
+    def match(self, features: dict, component_type: str = "type-and-commit", context=None) -> dict | None:
+        from core.po_context import compare_features
+        candidates = []
         for e in self.entries.values():
             po = e["definition"]
-            if (not e["unreliable"] and po["confidence"] >= 0.9 and po["features"] == features
-                    and po["component_type"] == component_type):
-                return po
-        return None
+            decision = compare_features(po["features"], features)
+            if (po["component_type"] == component_type and po["confidence"] >= .9
+                    and decision.allowed and self.available(po["id"], context)):
+                candidates.append((decision.classification != 'compatible', po))
+        return sorted(candidates, key=lambda item: item[0])[0][1] if candidates else None
 
-    def replay_result(self, po_id: str, success: bool, task_id: str, reason: str):
+    def available(self, po_id, context=None):
+        entry = self.entries[po_id]
+        binding = entry.get("bindings", {}).get(context, {}) if context else {}
+        return not entry["unreliable"] and binding.get("retry_after", 0) <= time.time()
+
+    def revalidate_context(self, context, reason='environment-changed'):
+        """Explicit invalidation by an environment observer; preserve old events."""
+        for entry in self.entries.values():
+            binding = entry.get('bindings', {}).get(context)
+            if binding:
+                binding['retry_after'] = 0
+                binding.setdefault('revalidations', []).append(dict(time=time.time(), reason=reason))
+        self.flush()
+
+    def replay_result(self, po_id: str, success: bool, task_id: str, reason: str,
+                      *, context=None, evidence=None, definition_defect=False):
         e = self.entries[po_id]
         e["successes" if success else "failures"] += 1
-        e["unreliable"] = e["unreliable"] or not success
-        e["reuse_history"].append({"time": time.time(), "task_id": task_id,
-                                   "success": success, "reason": reason})
+        event = {"time": time.time(), "task_id": task_id, "success": success,
+                 "reason": reason, "context": context, "evidence": evidence or {},
+                 "source_trace_id": e["definition"]["source_trace_id"]}
+        e["reuse_history"].append(event)
+        if context:
+            binding = e.setdefault("bindings", {}).setdefault(context, {})
+            binding.update(last_result=event, retry_after=0 if success else time.time()+30)
+        # Explicit causal evidence, reproduced in three distinct contexts, is
+        # required. Ordinary runtime failures never assert a definition defect.
+        if definition_defect and context and reason == 'semantic_incompatibility' and evidence and evidence.get('definition_invariant'):
+            defects = e.setdefault("definition_defects", {})
+            defects[context] = event
+            e["unreliable"] = len(defects) >= 3
         self.flush()
 
 
@@ -238,6 +271,8 @@ class PageObjectRuntime:
         self._pending: dict | None = None
         self._replaying = False
         self._validation: dict[int, bool] = {}
+        self._replay_actions = []
+        self.last_outcome = None
         from core.date_picker_objects import DatePickerRuntime
         self.date_picker = DatePickerRuntime(self)
         from core.dropdown_objects import DropdownRuntime
@@ -298,8 +333,13 @@ class PageObjectRuntime:
             sensitive=sensitive, resource_refs=[ref for ref in command.params.get("resource_refs", [])
                 if isinstance(ref, str) and re.fullmatch(r"[A-Z_]{1,64}", ref)
                 and not re.search(r"PASSWORD|SECRET|TOKEN|CREDENTIAL|AUTH", ref)], key=command.params.get("key", ""),
+            api_evidence=[dict(method=getattr(r, 'method', ''), status=getattr(r, 'status', 0),
+                failed=getattr(r, 'failed', False)) for r in requests],
+            application_failure=bool(extra.get('has_api_failure')),
             commit_events=bool(command.params.get("commit_events", True)),
             component_id=hashlib.sha256((page_before + str((before or {}).get("component_id", ""))).encode()).hexdigest()[:16])
+        if self._replaying:
+            self._replay_actions.append(record)
         self._validation = {self.recorder.sequence - 1: self._validation.get(self.recorder.sequence - 1, False),
                             self.recorder.sequence: valid}
         previous, self._pending = self._pending, None
@@ -322,7 +362,9 @@ class PageObjectRuntime:
         if (not before or before["sensitive"] or _SECRET.search(selector) or not before["visible"]
                 or not before["editable"] or before["errors"] or before["committed_matches"] or before["value_matches"]):
             return False
-        po = self.repository.match(before["features"])
+        from core.po_context import context_key, classify_failure, persistence_outcome, Failure, NetworkEvidence
+        context = context_key(self.page_id(), selector, before['features'], value)
+        po = self.repository.match(before["features"], context=context)
         if not po:
             return False
         validate_po(po)
@@ -331,6 +373,10 @@ class PageObjectRuntime:
         success = False
         page_before = self.page_id()
         start_sequence = self.recorder.sequence
+        self._replay_actions = []
+        error = None
+        network = NetworkEvidence(self.driver.page)
+        network.__enter__()
         try:
             for step in po["steps"]:
                 params = {"selector": selector, "resource_refs": resource_refs or []}
@@ -340,7 +386,7 @@ class PageObjectRuntime:
                 else:
                     params["key"] = step["key"]
                 result = self.driver.execute(ActionCommand(task_id, step["action"], params))
-                if not result.success:
+                if not result.success or not self._validation.get(self.recorder.sequence, False):
                     break
             else:
                 after = self.probe(selector, value)
@@ -348,13 +394,23 @@ class PageObjectRuntime:
                 success = bool(after and not after["errors"] and after["committed_matches"]
                     and page_before == self.page_id() and self.recorder.sequence == start_sequence + 2
                     and self._last_trace_valid(start_sequence))
-        except Exception:
+        except Exception as exc:
+            error = exc
             success = False
         finally:
+            network.__exit__()
+            persistence = persistence_outcome(self.driver, self._replay_actions + [{'api_evidence': network.requests}])
+            reason = 'postconditions-passed' if success else classify_failure(self._replay_actions, error).value
+            if success and persistence in {'failed', 'uncertain'}:
+                success = False
+                reason = Failure.APPLICATION.value if persistence == 'failed' else Failure.UNCERTAIN.value
+            self.last_outcome = dict(completed=success, persistence=persistence, failure=None if success else reason)
             self._replaying = False
             self._pending = None
             safe_task_id = task_id.replace(value, "{{value}}") if value else task_id
-            self.repository.replay_result(po["id"], success, safe_task_id, "postconditions-passed" if success else "execution-or-postcondition-failed")
+            self.repository.replay_result(po["id"], success, safe_task_id, reason,
+                context=context, evidence=dict(action_sequences=[a['sequence'] for a in self._replay_actions],
+                exception_type=type(error).__name__ if error else None, persistence=persistence))
         return success
 
     def _last_trace_valid(self, start_sequence: int) -> bool:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from core.component_memory import build_component_signature
 from agent_framework import ActionCommand, PlanningNode, PlanningStatus
 from core.structured_observer import capture_structured_observer_snapshot
@@ -140,13 +141,9 @@ def execute_pending_dropdown_goal(ctx):
                     .locator("[aria-controls]")
                     .get_attribute("aria-controls")
                 )
-                selector = (
-                    "[id="
-                    + json.dumps(portal)
-                    + "] > [name="
-                    + json.dumps(target.get_attribute("name"))
-                    + "]"
-                )
+                token = uuid.uuid4().hex
+                target.evaluate('(e,t)=>e.setAttribute("data-po-explore-binding",t)', token)
+                selector = '[data-po-explore-binding="'+token+'"]'
                 # Learn from this live portal, rather than storing its transient ID.
                 reusable_selector = None
                 if memory is not None:
@@ -157,9 +154,11 @@ def execute_pending_dropdown_goal(ctx):
                                          + json.dumps("{value}") + "]")
                     if driver.page.locator(reusable_selector.replace("{value}", value)).count() != 1:
                         reusable_selector = None
-                result = driver.execute(
-                    ActionCommand(node.goal, "click", {"selector": selector})
-                )
+                try:
+                    result = driver.execute(ActionCommand(node.goal, "click", {"selector": selector}))
+                finally:
+                    driver.page.locator(selector).evaluate_all(
+                        '(es)=>es.forEach(e=>e.removeAttribute("data-po-explore-binding"))')
                 if result.success and reusable_selector:
                     learned_steps.append({"op": "click", "sel": reusable_selector})
             if memory is not None and selected() and len(learned_steps) == 2:
@@ -174,7 +173,8 @@ def execute_pending_dropdown_goal(ctx):
             # Existing step plans execute through their own executor, outside the
             # PO action recorder. Validate their result using their evidence and
             # the shared live postcondition, without treating it as PO success.
-            if provenance["memory_success"] and selected():
+            if (provenance["memory_success"] and selected()
+                    and po.dropdown.last_outcome.get('persistence') not in {'failed', 'uncertain'}):
                 completed = True
         else:
             explore()

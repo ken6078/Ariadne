@@ -48,14 +48,14 @@ def test_failed_selection_falls_back_and_quarantine_survives_reload(browser, tmp
     browser.page.locator('#return').evaluate("e=>e.dataset.fail='once'")
     assert select(browser, '#homecoming', DATES[1], 'fail')
     assert browser.page_objects.date_picker.last_outcome['fallback']
-    assert entry['failures'] == 1 and entry['unreliable']
+    assert entry['failures'] == 1 and not entry['unreliable']
     traces = [json.loads(p.read_text()) for p in (tmp_path/'traces').glob('*.json')]
     rejected = [t for t in traces if not t['accepted']]
     assert len(rejected) == 1 and not rejected[0]['actions'][-1]['validated']
     browser.page_objects = PageObjectRuntime(browser, POConfig(False, False, True, str(tmp_path)))
     assert select(browser, '#homecoming', '2028-02-29', 'next')
     entry = next(iter(browser.page_objects.repository.entries.values()))
-    assert entry['failures'] == 1 and entry['successes'] == 0
+    assert entry['failures'] == 1 and entry['successes'] == 1
 
 
 def test_reuse_only_reloads_and_binds(browser, tmp_path):
@@ -123,17 +123,17 @@ def test_failed_api_evidence_prevents_generation(browser, monkeypatch, tmp_path)
         return result
     monkeypatch.setattr(browser, '_execute', with_failed_request)
     # The visible date alone cannot make a failed execution trace eligible.
-    assert select(browser, '#depart-on', DATES[0], 'api-error')
+    assert not select(browser, '#depart-on', DATES[0], 'api-error')
     assert not browser.page_objects.repository.entries
     trace = json.loads(next((tmp_path/'traces').glob('*.json')).read_text())
     assert not trace['accepted']
     assert not trace['actions'][1]['validated']
 
 
-def test_structural_mismatch_uses_original_exploration(browser):
+def test_harmless_structural_addition_reuses_after_validation(browser):
     entry = learn(browser)
     browser.page.locator('#return').evaluate("e=>e.insertAdjacentHTML('beforeend','<span>Extra structure</span>')")
     assert select(browser, '#homecoming', DATES[1], 'different')
-    assert not browser.page_objects.date_picker.last_outcome['replayed']
+    assert browser.page_objects.date_picker.last_outcome['replayed']
     assert not browser.page_objects.date_picker.last_outcome['fallback']
-    assert entry['successes'] == entry['failures'] == 0
+    assert entry['successes'] == 1 and entry['failures'] == 0

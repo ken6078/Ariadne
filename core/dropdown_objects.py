@@ -9,6 +9,8 @@ import hashlib
 import json
 import uuid
 from agent_framework import ActionCommand
+from core.po_context import (compare_features, context_key, classify_failure,
+                             Failure, SemanticMismatch, persistence_outcome, NetworkEvidence)
 
 # Full DOM paths avoid the original observer's five-ancestor truncation. These
 # locators are observation results, never generated PO constants.
@@ -31,7 +33,7 @@ PROBE = r"""(root,value)=>{
  const visible=e=>!!e && e.checkVisibility() && !!(e.offsetWidth||e.offsetHeight);
  const control=root.querySelector('[aria-expanded="true"][aria-controls]');
  const menu=control && document.getElementById(control.getAttribute('aria-controls'));
- const options=menu?[...menu.children].filter(e=>e.hasAttribute('name')):[];
+ const options=menu?[...menu.children].filter(e=>e.hasAttribute('name')||e.getAttribute('role')==='option'):[];
  const trigger=[...root.children].find(e=>e.querySelector('svg > title'));
  const selected=trigger && trigger.querySelector('[title]');
  return {visible:visible(root),open:!!(menu&&visible(menu)),
@@ -40,7 +42,7 @@ PROBE = r"""(root,value)=>{
  component_id:(root.__poDropdownId ||= 'dropdown-'+(window.__poDropdownSeq=(window.__poDropdownSeq||0)+1)),
  menu_structure:menu?{tag:menu.tagName.toLowerCase(),role:menu.getAttribute('role')||'',
  option_shapes:[...new Set(options.map(e=>e.tagName.toLowerCase()+':'+(e.getAttribute('role')||'')+':name'))].sort()}:null,
- option_matches:options.filter(e=>visible(e)&&e.getAttribute('name')===value&&e.textContent.trim()===value).length};
+ option_matches:options.filter(e=>visible(e)&&(e.getAttribute('name')||e.getAttribute('aria-label')||e.textContent.trim())===value&&e.textContent.trim()===value).length};
 }"""
 
 
@@ -170,6 +172,10 @@ class DropdownRuntime:
             target = portal.locator(":scope > [name=" + json.dumps(value) + "]").filter(
                 has_text=value
             )
+            if target.count() == 0:
+                target = portal.get_by_role('option', name=value, exact=True)
+                if self.context is not None:
+                    self.context['rebindings'].append('option-role-and-accessible-name')
             if target.count() == 1 and target.inner_text().strip() != value:
                 raise ValueError("Option text mismatch")
         if target.count() != 1:
@@ -250,6 +256,7 @@ class DropdownRuntime:
                 (page_before + str((before or {}).get("component_id", ""))).encode()
             ).hexdigest()[:16],
             parameters={"option": "{{option}}"} if kind == "option" else {},
+            application_failure=not api_ok,
             api_evidence=[
                 {
                     "method": getattr(r, "method", ""),
@@ -265,20 +272,25 @@ class DropdownRuntime:
     def operation(self, component, value, task, callback, replay=False):
         rt = self.runtime
         rt._pending = None
-        self.context = dict(component=component, value=value, task=task, actions=[])
+        self.context = dict(component=component, value=value, task=task, actions=[], rebindings=[])
         trace = dict(
             id=uuid.uuid4().hex,
             component_type="dropdown",
             features=component["features"],
             actions=self.context["actions"],
             replay=replay,
+            rebinding_evidence=self.context['rebindings'],
         )
+        network = NetworkEvidence(rt.driver.page)
         try:
-            callback()
+            with network:
+                callback()
         finally:
+            trace['network_evidence'] = network.requests
             self.context = None
             rt._pending = None
             trace["accepted"] = DropdownAnalyzer.qualifies(trace)
+            self.last_trace = trace
             rt.recorder.save(trace)
         return trace
 
@@ -295,20 +307,26 @@ class DropdownRuntime:
             and not before["selected_matches"]
         )
         po = None
+        decision = None
+        rejections = []
+        context = context_key(rt.page_id(), component["selector"], component["features"], value)
         if eligible and rt.config.reuse:
             for candidate in rt.repository.search(component_type="dropdown"):
-                entry = rt.repository.entries[candidate["id"]]
                 closed = {
                     k: v
                     for k, v in candidate["features"].items()
                     if k != "menu_structure"
                 }
-                if (
-                    not entry["unreliable"]
-                    and candidate["confidence"] >= 0.9
-                    and closed == component["features"]
-                ):
-                    po = candidate
+                match = compare_features(closed, component["features"])
+                if not match.allowed:
+                    rejections.append(dict(po_id=candidate['id'], source_trace_id=candidate['source_trace_id'],
+                                           classification=match.classification.value, evidence=match.evidence))
+                elif not rt.repository.available(candidate['id'], context):
+                    rejections.append(dict(po_id=candidate['id'], classification='temporarily_failed',
+                                           evidence={'binding_excluded': True}))
+                if (rt.repository.available(candidate["id"], context)
+                        and candidate["confidence"] >= .9 and match.allowed):
+                    po, decision = candidate, match
                     break
         attempted = bool(po)
         success = False
@@ -316,12 +334,15 @@ class DropdownRuntime:
 
             def replay():
                 for step in po["steps"]:
-                    if (
-                        step["target"] == "option"
-                        and self.probe(component, value)["menu_structure"]
-                        != po["features"]["menu_structure"]
-                    ):
-                        raise ValueError("Portal structure changed")
+                    if step["target"] == "option":
+                        live = self.probe(component, value)
+                        if not live or not live["open"]:
+                            raise ValueError("Missing open portal")
+                        menu_match = compare_features(po["features"]["menu_structure"], live["menu_structure"] or {})
+                        if not menu_match.allowed:
+                            raise SemanticMismatch("Portal semantics changed")
+                        if menu_match.classification.value == 'adaptable':
+                            self.context['rebindings'].append('equivalent-portal-role')
                     target = self.bind(component, step["target"], value)
                     token = uuid.uuid4().hex
                     target.evaluate(
@@ -342,27 +363,47 @@ class DropdownRuntime:
                             '(es)=>es.forEach(e=>e.removeAttribute("data-po-live-binding"))'
                         )
 
+            error = None
+            self.last_trace = None
             try:
-                success = self.operation(component, value, task, replay, True)[
-                    "accepted"
-                ]
-            except Exception:
+                success = self.operation(component, value, task, replay, True)["accepted"]
+            except Exception as exc:
+                error = exc
                 success = False
-            rt.repository.replay_result(
-                po["id"],
-                success,
-                task,
-                (
-                    "postconditions-passed"
-                    if success
-                    else "execution-or-postcondition-failed"
-                ),
-            )
+            trace = self.last_trace or {}
+            actions = trace.get("actions", [])
+            persistence = persistence_outcome(rt.driver, actions + [{'api_evidence': trace.get('network_evidence', [])}])
+            reason = 'postconditions-passed' if success else classify_failure(actions, error).value
+            if success and persistence in {'failed', 'uncertain'}:
+                success = False
+                reason = Failure.APPLICATION.value if persistence == 'failed' else Failure.UNCERTAIN.value
+            rebound = sorted(set(trace.get('rebinding_evidence', [])))
+            binding_class = 'adaptable' if rebound else decision.classification.value
+            self.replay_evidence = dict(classification=(binding_class if success else
+                'incompatible' if reason == Failure.SEMANTIC.value else 'temporarily_failed'),
+                binding_classification=binding_class, dynamic_rebound=bool(rebound), rebinding_evidence=rebound,
+                matching=decision.evidence, trace_id=trace.get('id'),
+                exception_type=type(error).__name__ if error else None,
+                persistence=persistence, failure=None if success else reason)
+            rt.repository.replay_result(po["id"], success, task, reason, context=context,
+                                        evidence=self.replay_evidence)
+        if po and reason == Failure.UNCERTAIN.value:
+            # A mutation may already have happened. Repeating it through fallback
+            # cannot resolve uncertainty and may duplicate non-idempotent work.
+            self.last_outcome = dict(replayed=False, fallback=False, completed=False, **self.replay_evidence)
+            return False
         if success:
-            self.last_outcome = dict(replayed=True, fallback=False, completed=True)
+            self.last_outcome = dict(replayed=True, fallback=False, completed=True,
+                                     **self.replay_evidence)
             return True
-        self.last_outcome = dict(replayed=False, fallback=attempted, completed=False)
-        trace = self.operation(component, value, task, explore)
+        self.last_outcome = dict(replayed=False, fallback=attempted, completed=False,
+            classification='temporarily_failed' if not eligible or any(r['classification']=='temporarily_failed' for r in rejections)
+                else 'incompatible', matching_rejections=rejections)
+        try:
+            trace = self.operation(component, value, task, explore)
+        except Exception:
+            self.last_outcome.update(getattr(self, 'replay_evidence', {}) if attempted else {})
+            raise
         if trace["accepted"] and rt.config.generate:
             definition = DropdownGenerator.generate(trace)
             if definition:
@@ -376,7 +417,14 @@ class DropdownRuntime:
             and all(a["validated"] for a in trace["actions"])
             and (bool(trace["actions"]) or not attempted)
         )
+        persistence = persistence_outcome(rt.driver, trace["actions"] + [{'api_evidence': trace.get('network_evidence', [])}])
+        if persistence in {'failed', 'uncertain'}:
+            completed = False
         self.last_outcome = dict(
-            replayed=False, fallback=attempted, completed=completed
-        )
+            replayed=False, fallback=attempted, completed=completed,
+            **(self.replay_evidence if attempted else dict(classification=self.last_outcome['classification'],
+                matching_rejections=rejections)))
+        self.last_outcome["persistence"] = persistence
+        if persistence == 'uncertain':
+            self.last_outcome["failure"] = Failure.UNCERTAIN.value
         return completed

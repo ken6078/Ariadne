@@ -52,14 +52,14 @@ def test_explore_record_generate_rebind_replay_validate(browser, tmp_path):
     assert '<html' not in serialized
 
 
-def test_replay_failure_falls_back_and_is_not_retried(browser):
+def test_replay_failure_falls_back_and_other_parameter_can_revalidate(browser):
     entry = learn(browser)
     browser.page.locator('#tags-two').evaluate("e => e.dataset.fail='once'")
     recipe(browser, '#tags-two', 'fallback-value')
     assert browser.page.locator('#second output').inner_text() == 'fallback-value'
-    assert entry['failures'] == 1 and entry['unreliable']
+    assert entry['failures'] == 1 and not entry['unreliable']
     recipe(browser, '#tags-two', 'next-value')
-    assert entry['failures'] == 1 and entry['successes'] == 0
+    assert entry['failures'] == 1 and entry['successes'] == 1
     assert browser.page.locator('#second output').inner_text() == 'next-value'
     assert browser.page.evaluate('fixtureCoverage') == {'fill': 4, 'commit': 3, 'rejected': 1}
 

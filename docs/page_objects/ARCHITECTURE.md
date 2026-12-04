@@ -51,3 +51,12 @@ limits. Save raw timings, validation results and artifacts. Report unavailable f
 AUT/LLM/server coverage metrics explicitly; fixture behavior is not evidence of
 whole-application coverage improvement. Unit tests exercise rejection, privacy,
 repository persistence, matching, failure suppression and baseline configuration.
+
+## Current context-aware implementation
+
+The plan above is retained as the historical inspection. Its exact matching and
+single-failure global quarantine policy has been superseded by `core/po_context.py`
+and scoped repository exclusions. See [current runtime documentation](README.md#replay-validation-and-fallback)
+and [the context-aware evaluation](../experiments/context_po/README.md). Generator
+and analyzer algorithms remain unchanged; the strict runtime is preserved under
+`experiments/context_po/baseline` for comparison.

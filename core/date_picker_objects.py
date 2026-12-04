@@ -187,7 +187,10 @@ class DatePickerRuntime:
             page_before=page_before, page_after=rt.page_id(), success=result.success, validated=valid,
             parameterized=False, sensitive=bool(sensitive), resource_refs=[],
             component_id=hashlib.sha256((page_before+str((before or {}).get('component_id', ''))).encode()).hexdigest()[:16],
-            binding=binding, parameters=parameters)
+            binding=binding, parameters=parameters,
+            api_evidence=[dict(method=getattr(r, 'method', ''), status=getattr(r, 'status', 0),
+                failed=getattr(r, 'failed', False)) for r in extra.get('api_requests', [])],
+            application_failure=bool(extra.get('has_api_failure')))
         ctx['actions'].append(record)
         return result
 
@@ -196,12 +199,17 @@ class DatePickerRuntime:
         self.context = dict(selector=selector, date=value, task_id=task_id,
                             safe_task=task_id.replace(value, '{{date}}'), actions=[])
         trace = {'id': uuid.uuid4().hex, 'component_type': 'date-picker', 'actions': self.context['actions']}
+        from core.po_context import NetworkEvidence
+        network = NetworkEvidence(self.runtime.driver.page)
         try:
-            callback()
+            with network:
+                callback()
         finally:
+            trace['network_evidence'] = network.requests
             self.context = None
             self.runtime._pending = None
             trace['accepted'] = DatePickerAnalyzer.qualifies(trace)
+            self.last_trace = trace
             self.runtime.recorder.save(trace)  # retain rejected attempts as well
         return trace
 
@@ -234,7 +242,9 @@ class DatePickerRuntime:
         if self.context is not None:
             raise RuntimeError('Nested DatePicker operations are unsupported')
         before = self.probe(selector, value)
-        po = rt.repository.match(before['features'], component_type='date-picker') if before else None
+        from core.po_context import context_key, classify_failure, persistence_outcome, Failure
+        context = context_key(rt.page_id(), selector, before['features'] if before else {}, value)
+        po = rt.repository.match(before['features'], component_type='date-picker', context=context) if before else None
         from core.page_objects import _SECRET
         eligible = bool(not _SECRET.search(selector) and before and not before['sensitive']
                         and before['visible'] and before['enabled']
@@ -253,13 +263,27 @@ class DatePickerRuntime:
                             break
                     finally:
                         rt.driver.page.locator(bound).evaluate_all('(els)=>els.forEach(e=>e.removeAttribute("data-po-live-binding"))')
+            error = None
+            self.last_trace = None
             try:
                 trace = self._operation(selector, value, task_id, replay)
                 replayed = trace['accepted']
-            except Exception:
+            except Exception as exc:
+                error = exc
                 replayed = False
-            rt.repository.replay_result(po['id'], replayed, task_id.replace(value, '{{date}}'),
-                                        'postconditions-passed' if replayed else 'execution-or-postcondition-failed')
+            actions = (self.last_trace or {}).get('actions', [])
+            persistence = persistence_outcome(rt.driver, actions + [{'api_evidence': (self.last_trace or {}).get('network_evidence', [])}])
+            reason = 'postconditions-passed' if replayed else classify_failure(actions, error).value
+            if replayed and persistence in {'failed', 'uncertain'}:
+                replayed = False
+                reason = Failure.APPLICATION.value if persistence == 'failed' else Failure.UNCERTAIN.value
+            rt.repository.replay_result(po['id'], replayed, task_id.replace(value, '{{date}}'), reason,
+                context=context, evidence=dict(trace_id=(self.last_trace or {}).get('id'), persistence=persistence,
+                    exception_type=type(error).__name__ if error else None))
+        if rt.config.reuse and eligible and po and reason == Failure.UNCERTAIN.value:
+            self.last_outcome = dict(replayed=False, fallback=False, completed=False,
+                                     failure=reason, persistence=persistence)
+            return False
         if replayed:
             self.last_outcome = {'replayed': True, 'fallback': False, 'completed': True}
             return True
@@ -269,6 +293,7 @@ class DatePickerRuntime:
             if definition:
                 rt.repository.save(definition)
         after = self.probe(selector, value)
-        completed = bool(after and after['selected_matches'] and after['valid'] and not after['open'] and not after['errors'])
+        completed = bool(after and after['selected_matches'] and after['valid'] and not after['open'] and not after['errors']
+                         and persistence_outcome(rt.driver, trace['actions'] + [{'api_evidence': trace.get('network_evidence', [])}]) not in {'failed', 'uncertain'})
         self.last_outcome = {'replayed': False, 'fallback': bool(rt.config.reuse and eligible and po), 'completed': completed}
         return completed

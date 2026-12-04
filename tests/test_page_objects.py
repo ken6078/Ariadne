@@ -89,7 +89,8 @@ def test_repository_roundtrip_search_history_and_quarantine(tmp_path, trace):
     repo.replay_result(po['id'], False, 'task-3', 'failed')
     repo.save(po)  # regeneration must not erase failure history
     restored = PORepository(tmp_path)
-    assert restored.match(po['features']) is None
+    assert restored.match(po['features']) == po
+    assert not restored.entries[po['id']]['unreliable']
     entry = restored.entries[po['id']]
     assert (entry['successes'], entry['failures']) == (1, 1)
     assert len(entry['generation_history']) == 1

@@ -1,10 +1,10 @@
 # Automatic Page Object PoC
 
-This additive PoC supports TypeAndCommit and scoped multi-step DatePicker tasks.
+This additive implementation supports TypeAndCommit, scoped DatePicker tasks and observed ARIA-linked Dropdowns.
 The original **type-and-commit** interaction is learned from actual
 validated execution: fill an input, press Enter, and observe the new value as a
 visible line of text in its surrounding component. It rebinds the method to a
-structurally identical observed input and accepts a new value. The DatePicker extension is described below. Arbitrary widgets and composed
+compatible observed input and accepts a new value after validating the actual interaction. The DatePicker extension is described below. Arbitrary widgets and composed
 business workflows remain unsupported.
 
 See [architecture inspection](ARCHITECTURE.md), [results](../../RESULT.md), and
@@ -74,15 +74,16 @@ preconditions, postconditions and source trace ID. Year/month values are derived
 from the new ISO date at replay time. Definitions contain no source instance IDs,
 CSS classes, concrete dates or application selectors. Structural matching ignores
 calendar options/cells whose number changes by month; it retains the component
-shell and observed calendar controls. Matching remains conservative equality.
+shell and observed calendar controls. Matching now permits bounded passive shape changes while preserving the control contract.
 Each action binds a unique live element by its current semantic role/label,
 assigns a transient selector for the existing executor, then removes that binding.
 The same definition can therefore bind another component's current DOM.
 
 Replay stops on execution or validation failure, persists a failed reuse result,
-quarantines the definition, and invokes the original callback. It invents no
-reset/close/rollback operations; recovery from a partially open calendar belongs
-to that original routine. Successful fallback never clears quarantine. Successful
+temporarily excludes the affected context, and invokes the original callback.
+An uncertain mutation withholds success without repeating the operation.
+It invents no reset/close/rollback operations; recovery from a partially open
+calendar belongs to the original routine. Successful
 replay is recorded without generating another PO. `last_outcome` reports replay,
 fallback and final completion. Record-only, generation-only and reuse-only modes
 use the same existing flags. Sensitive components retain redacted action records
@@ -178,10 +179,30 @@ validated. The fill must change the input to the supplied value; Enter must make
 that value newly visible as component text without changing the page or producing
 visible errors or failed captured requests.
 
-Failure is persisted, the PO is marked `unreliable`, and the caller executes the
-original recipe. Quarantined definitions are excluded from future matches,
-including after reload or regeneration. Review and explicitly clear the repository
-flag to re-enable one. Replay traces do not recursively generate more POs.
+Failure is classified and persisted separately from definition validity. The
+relevant hashed page/component/features/parameter context is excluded for 30
+seconds, survives reload, and can be explicitly revalidated after an environment
+change with `repository.revalidate_context(context, reason)`. Other contexts remain
+eligible. History and source lineage survive regeneration. A global `unreliable`
+flag requires explicit definition-invariant evidence reproduced in three distinct
+contexts; ordinary replay failures never establish that defect. Legacy global
+flags without that evidence are retained as history and allowed to revalidate.
+Replay traces do not recursively generate more POs.
+
+`core/po_context.py` distinguishes compatible, adaptable, temporarily failed and
+incompatible outcomes. Dropdown adaptation supports passive DOM changes, formatted
+semantic names, equivalent portal roles and a unique option role/accessibility
+binding when its old name attribute changes. Unsupported semantic changes and
+ambiguity still reject; actual action/postcondition validation remains mandatory.
+
+Mutation HTTP 2xx alone does not establish persistence. An application adapter may
+provide `driver.po_persistence_evidence(actions)` returning `verified`, `failed` or
+`uncertain` using correlated application evidence. Without sufficient evidence,
+observed mutations are uncertain and cannot count as application completion.
+DOM-only operations retain an explicit `ui_only` contract. The independent database
+oracle is confined to evaluation, never passed to runtime adapters. See the
+[context experiment](../experiments/context_po/README.md) and [current results](../../RESULT.md)
+for the 270-run A/B/C evidence and limitations.
 
 ## Evidence and evaluation
 

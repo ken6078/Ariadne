@@ -86,17 +86,18 @@ def test_failure_quarantine_fallback_persisted(browser, tmp_path):
     assert select(browser, 0)
     browser.page.evaluate("window.reject=true")
     assert select(browser, 1)
-    assert browser.page_objects.dropdown.last_outcome == dict(
-        replayed=False, fallback=True, completed=True
-    )
+    outcome = browser.page_objects.dropdown.last_outcome
+    assert not outcome['replayed'] and outcome['fallback'] and outcome['completed']
+    assert outcome['failure'] == 'postcondition_failure'
+    assert outcome['classification'] == 'temporarily_failed'
     entry = next(iter(browser.page_objects.repository.entries.values()))
-    assert entry["unreliable"] and entry["failures"] == 1
+    assert not entry["unreliable"] and entry["failures"] == 1
     browser.page.set_content(HTML)
     browser.page_objects = PageObjectRuntime(
         browser, POConfig(False, False, True, str(tmp_path / "po"))
     )
     assert select(browser, 0, "Review")
-    assert not browser.page_objects.dropdown.last_outcome["replayed"]
+    assert browser.page_objects.dropdown.last_outcome["replayed"]
     assert next(iter(browser.page_objects.repository.entries.values()))["failures"] == 1
 
 
@@ -284,3 +285,87 @@ def test_task_strategy_po_failure_uses_existing_memory(browser, monkeypatch):
     assert record["provenance"]["mechanism"] == "component_memory"
     assert record["provenance"]["memory_success"]
     assert next(iter(browser.page_objects.repository.entries.values()))["failures"] == 1
+
+
+@pytest.mark.parametrize('mutation', ['passive', 'attribute', 'role', 'name_format'])
+def test_context_adaptation_requires_real_postconditions(browser, mutation):
+    browser.page.set_content(HTML.replace("op.setAttribute('name',name);", "op.setAttribute('name',name);op.setAttribute('role','option');"))
+    assert select(browser, 0)
+    if mutation == 'passive':
+        browser.page.locator('#second > div').evaluate("e=>e.append(document.createElement('span'))")
+    elif mutation == 'name_format':
+        browser.page.locator('#second svg title').evaluate("e=>e.textContent='CHOOSE DESTINATION!'")
+    else:
+        browser.page.evaluate('''kind=>{new MutationObserver(()=>{
+          const menu=document.querySelector('#portal');if(!menu)return;
+          if(kind==='role')menu.setAttribute('role','menu');
+          else for(const e of menu.querySelectorAll('[name]')){
+            e.setAttribute('aria-label',e.getAttribute('name'));e.removeAttribute('name');}
+        }).observe(document.body,{subtree:true,childList:true});}''',mutation)
+    assert select(browser, 1)
+    outcome=browser.page_objects.dropdown.last_outcome
+    assert outcome['replayed'] and outcome['binding_classification']=='adaptable'
+    assert browser.page.locator('#second [title]').get_attribute('title')=='Done'
+    assert not next(iter(browser.page_objects.repository.entries.values()))['unreliable']
+
+
+def test_incompatible_portal_does_not_click_option_or_quarantine_definition(browser):
+    assert select(browser, 0)
+    browser.page.evaluate('''()=>{new MutationObserver(()=>{
+      const menu=document.querySelector('#portal');if(menu)menu.setAttribute('role','toolbar');
+    }).observe(document.body,{subtree:true,childList:true});}''')
+    # Original exploration may finish the task; it cannot count as valid PO reuse.
+    select(browser, 1)
+    entry=next(iter(browser.page_objects.repository.entries.values()))
+    assert entry['reuse_history'][-1]['reason']=='semantic_incompatibility'
+    assert not entry['unreliable']
+    trace=browser.page_objects.dropdown.replay_evidence
+    assert trace['classification']=='incompatible'
+
+
+def test_ambiguous_semantic_option_is_rejected(browser):
+    assert select(browser, 0)
+    browser.page.evaluate('''()=>{new MutationObserver(()=>{
+      const menu=document.querySelector('#portal');if(menu && !menu.dataset.duplicated){
+        menu.dataset.duplicated='true';menu.append(menu.querySelector('[name="Done"]').cloneNode(true));}
+    }).observe(document.body,{subtree:true,childList:true});}''')
+    with pytest.raises(ValueError):
+        select(browser, 1)
+    assert not browser.page_objects.dropdown.last_outcome['completed']
+    assert not next(iter(browser.page_objects.repository.entries.values()))['unreliable']
+
+
+def test_2xx_mutation_without_persistence_evidence_is_uncertain_and_not_repeated(browser):
+    assert select(browser, 0)
+    execute=browser._execute
+    def mutation(command):
+        result=execute(command)
+        result.extra['api_requests']=[SimpleNamespace(method='PATCH',status=200,failed=False)]
+        return result
+    browser._execute=mutation
+    assert not select(browser, 1)
+    outcome=browser.page_objects.dropdown.last_outcome
+    assert outcome['persistence']=='uncertain'
+    assert outcome['failure']=='persistence_uncertain'
+    assert not outcome['completed'] and not outcome['fallback']
+    assert browser.page.locator('#second [title]').get_attribute('title')=='Done'
+    entry=next(iter(browser.page_objects.repository.entries.values()))
+    assert not entry['unreliable']
+    assert entry['reuse_history'][-1]['reason']=='persistence_uncertain'
+
+
+def test_environment_revalidation_reuses_previously_failed_binding(browser):
+    assert select(browser, 0)
+    browser.page.evaluate('window.reject=true')
+    assert select(browser, 1)
+    repo=browser.page_objects.repository
+    entry=next(iter(repo.entries.values()))
+    context=entry['reuse_history'][-1]['context']
+    assert not repo.available(entry['definition']['id'],context)
+    browser.page.evaluate("render(document.querySelector('#second'),'Todo')")
+    repo.revalidate_context(context,'application-state-recovered')
+    assert select(browser, 1)
+    assert browser.page_objects.dropdown.last_outcome['replayed']
+    assert entry['successes']==1 and entry['failures']==1
+    assert len(entry['reuse_history'])==2
+    assert entry['reuse_history'][0]['source_trace_id']==entry['reuse_history'][1]['source_trace_id']
