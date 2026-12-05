@@ -1,0 +1,9 @@
+# Generated experiment evidence, reports, and validation outputs stay local.
+/raw/
+/shards/
+/pilots/
+/*.json
+!/analysis-plan.json
+/RESULT.md
+/PRIOR_RESULT.md
+/PREVIOUS_RESULT.md

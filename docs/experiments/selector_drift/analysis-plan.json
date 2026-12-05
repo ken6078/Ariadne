@@ -1,0 +1,52 @@
+{
+  "primary_objective": "Reduce false rejection without increasing observed false acceptance",
+  "trials_per_scenario": 10,
+  "groups": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "conditions": 12,
+  "primary_inference_family": "Exact paired McNemar D versus C primary safe reuse within each of 12 scenarios; Holm across 12",
+  "exploratory_inference_family": "144 scenario/baseline/outcome paired tests; Holm across all 144",
+  "compatible": [
+    "control",
+    "selector_change",
+    "passive_attributes",
+    "wrapper_elements",
+    "equivalent_role_name",
+    "name_formatting"
+  ],
+  "incompatible_or_failing": [
+    "changed_role",
+    "missing_option",
+    "ambiguous_options",
+    "ambiguous_owner",
+    "different_behavior",
+    "persistence_failure"
+  ],
+  "dynamic_opportunities": [
+    "selector_change",
+    "wrapper_elements",
+    "equivalent_role_name",
+    "name_formatting"
+  ],
+  "primary_reuse": "Primary reported success AND compatible condition AND independent pre-fallback SQL correctness",
+  "false_acceptance": "Primary reported success under incompatible/failing condition or incorrect boundary SQL",
+  "sql_false_acceptance": "Primary reported success with incorrect boundary SQL",
+  "fallback_policy": "Existing production fallback in every arm; never credited as primary reuse",
+  "ablation": "Offline shadow gate analysis of retained D DOM evidence; no end-to-end causal claims",
+  "production_replacement": false,
+  "source_hashes": {
+    "experiments/selector_drift/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "experiments/selector_drift/evaluate.py": "b2248bca0c88224e023f4391a024c99e6e52be3fb0ab3f046f5e4af0d88d75b5",
+    "experiments/selector_drift/report.py": "bd3a46329d0258264f18c5008cbc11923bbcd3723113147d8c2ee8a1dad02c99",
+    "experiments/selector_drift/ablation.py": "580e60f2e53dc138fc201fae003096ebc59f33238925eee367c2d250cbf0a6f6",
+    "experiments/selector_drift/analyze.py": "30ebf569cad35b8a334fd11d647c1ddec22e596a1d764a83cf2df315090c81ce",
+    "experiments/selector_drift/runtime.py": "a2a4601ff2424a43adc166e1e92fc72c5d58fc46969a756b80a9a4a044a12d59",
+    "experiments/selector_drift/worker.py": "9fdced5672158b864acc23f6e2f7987d9ca761d71868ee3b2e32ff6797c7a185",
+    "experiments/selector_drift/combine.py": "1551bdeabadb3d60fa3fdd3ac8505320162a2b9407f7e9f3ca251f2c3a93c99c",
+    "experiments/selector_drift/inspect_previous.py": "1c5f1ab7683597189e60068ba859348d995c8701b3eff7c077d9a8f6b09c32bb"
+  }
+}
