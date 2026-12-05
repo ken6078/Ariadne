@@ -50,6 +50,11 @@ error_state.png
 
 key.sh
 
+# Full-agent PO evaluation: keep aggregate results, ignore generated run evidence.
+/docs/experiments/full_agent_context_po/pilots/
+/docs/experiments/full_agent_context_po/shards/
+/docs/experiments/full_agent_context_po/raw/*/
+
 # Generated experiment outputs stay local, including reports and summaries.
 /RESULT.md
 /experiments/*/PREVIOUS_RESULT.md
