@@ -1,0 +1,9 @@
+# Generated browser evidence, metrics, fixtures, and source snapshots.
+/raw/
+
+# Generated inventories and assessment reports remain local.
+/PAGE_INVENTORY.md
+/COMPONENT_INVENTORY.md
+/WORKFLOW_INVENTORY.md
+/PO_CANDIDATES.md
+/EXPLORATION_REPORT.md
