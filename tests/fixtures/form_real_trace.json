@@ -1,0 +1,2284 @@
+{
+  "accepted": true,
+  "actions": [
+    {
+      "action": "click",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Edit Timer",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Start",
+            "type": "button"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": true,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": true,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": true,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button",
+          "svg",
+          "path"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "binding": {
+        "kind": "open",
+        "label": "Edit Timer"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "[data-po-form-binding=\"2d39013df13a483a8a2d4293284d54b9\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 3,
+      "target": "open",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.3235755,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "click",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Edit Timer",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Start",
+            "type": "button"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": true,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": true,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": true,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button",
+          "svg",
+          "path"
+        ]
+      },
+      "binding": {
+        "kind": "control",
+        "label": "Edit Timer"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "[data-po-form-binding=\"8f274308dca84adab4185f7e853cb55c\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 4,
+      "target": "control",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.4489665,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Hours",
+        "parameter": "field_0"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "ControlOrMeta+A",
+      "locator": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 5,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.5527868,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Hours",
+        "parameter": "field_0"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "Backspace",
+      "locator": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 6,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.6109946,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "fill",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Hours",
+        "parameter": "field_0"
+      },
+      "commit_events": true,
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {
+        "value": "{{field_0}}"
+      },
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 7,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.6808069,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Minutes",
+        "parameter": "field_1"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "ControlOrMeta+A",
+      "locator": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 8,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.8126283,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Minutes",
+        "parameter": "field_1"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "Backspace",
+      "locator": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 9,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.8955083,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "fill",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Minutes",
+        "parameter": "field_1"
+      },
+      "commit_events": true,
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {
+        "value": "{{field_1}}"
+      },
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 10,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442563.9936357,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Seconds",
+        "parameter": "field_2"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "ControlOrMeta+A",
+      "locator": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 11,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442564.1315267,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "press",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Seconds",
+        "parameter": "field_2"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "key": "Backspace",
+      "locator": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 12,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442564.238937,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "fill",
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Seconds",
+        "parameter": "field_2"
+      },
+      "commit_events": true,
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {
+        "value": "{{field_2}}"
+      },
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 13,
+      "target": "field",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442564.3424509,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    },
+    {
+      "action": "click",
+      "after": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "api_evidence": [],
+      "application_failure": false,
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Close",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Remove",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Save",
+            "type": "submit"
+          }
+        ],
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Hours",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"hours\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Minutes",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"minutes\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          },
+          {
+            "disabled": false,
+            "label": "Seconds",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"seconds\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "submit",
+        "label": "Save"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "locator": "[data-po-form-binding=\"1913829ea9f042e1a83f5ea10196a1d6\"]",
+      "page_after": "ca0549cb2dd8f9a1",
+      "page_before": "ca0549cb2dd8f9a1",
+      "parameters": {},
+      "resource_refs": [],
+      "sensitive": false,
+      "sequence": 14,
+      "target": "submit",
+      "task_id": "Alpha set stopped timer",
+      "timestamp": 1796442564.4772978,
+      "validated": true,
+      "validation_evidence": "DOM postcondition satisfied"
+    }
+  ],
+  "component_type": "multi-step-form",
+  "id": "fcb2464628574d808c86b3510abd6aa2",
+  "network_evidence": [],
+  "persistence": "verified",
+  "replay": false
+}

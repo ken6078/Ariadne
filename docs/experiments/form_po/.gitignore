@@ -1,0 +1,12 @@
+# Generated experiment runs and retained execution evidence.
+/pilots/
+/shards/
+/raw/
+
+# Generated reports, historical results, and audit/statistics records.
+/RESULT.md
+/PREVIOUS*_RESULT.md
+/*.json
+
+# Generated PO definitions, source/replay traces, and database snapshots.
+/examples/*.json

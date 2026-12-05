@@ -1,6 +1,8 @@
 # Automatic Page Object PoC
 
-This additive implementation supports TypeAndCommit, scoped DatePicker tasks and observed ARIA-linked Dropdowns.
+This additive implementation supports TypeAndCommit, scoped DatePicker tasks, observed ARIA-linked Dropdowns, and trace-derived owned multi-input forms.
+
+The real 4gaBoards form experiment is documented in [form architecture](../experiments/form_po/ARCHITECTURE.md), [selection and rationale](../experiments/form_po/SELECTION.md), and [reproduction instructions](../../experiments/form_po/README.md). Its form-specific semantic contract reuses recording, generation dispatch, repository, lineage and failure infrastructure. Dropdown and ContextAwarePO-v2 matching remain unchanged. The supported form is a multi-operation popup, not a multi-page wizard.
 The original **type-and-commit** interaction is learned from actual
 validated execution: fill an input, press Enter, and observe the new value as a
 visible line of text in its surrounding component. It rebinds the method to a

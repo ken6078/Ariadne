@@ -126,7 +126,7 @@ class TraceRecorder:
         if parameters is not None and not sensitive:
             record["parameters"] = parameters
         if action == "press":
-            record["key"] = key if key == "Enter" else "unsupported"
+            record["key"] = key if key in {"Enter", "ControlOrMeta+A", "Backspace"} else "unsupported"
         if action == "fill":
             record["commit_events"] = commit_events
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -145,6 +145,9 @@ class TraceAnalyzer:
         if trace.get("component_type") == "dropdown":
             from core.dropdown_objects import DropdownAnalyzer
             return DropdownAnalyzer.qualifies(trace)
+        if trace.get("component_type") == "multi-step-form":
+            from core.form_objects import FormAnalyzer
+            return FormAnalyzer.qualifies(trace)
         actions = trace.get("actions", [])
         if len(actions) != 2 or [a["action"] for a in actions] != ["fill", "press"]:
             return False
@@ -172,6 +175,9 @@ class POGenerator:
         if trace.get("component_type") == "dropdown":
             from core.dropdown_objects import DropdownGenerator
             return DropdownGenerator.generate(trace)
+        if trace.get("component_type") == "multi-step-form":
+            from core.form_objects import FormGenerator
+            return FormGenerator.generate(trace)
         if not TraceAnalyzer.qualifies(trace):
             return None
         features = trace["actions"][0]["before"]["features"]
@@ -277,6 +283,8 @@ class PageObjectRuntime:
         self.date_picker = DatePickerRuntime(self)
         from core.dropdown_objects import DropdownRuntime
         self.dropdown = DropdownRuntime(self)
+        from core.form_objects import FormRuntime
+        self.form = FormRuntime(self)
 
     def probe(self, selector: str, value: str = "") -> dict | None:
         try:
@@ -293,6 +301,8 @@ class PageObjectRuntime:
         return hashlib.sha256(self.driver.page.url.encode()).hexdigest()[:16]
 
     def execute(self, command: ActionCommand, execute):
+        if self.form.context is not None:
+            return self.form.execute(command, execute)
         if self.dropdown.context is not None:
             return self.dropdown.execute(command, execute)
         if self.date_picker.context is not None:

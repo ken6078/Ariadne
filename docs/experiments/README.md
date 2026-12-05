@@ -1,9 +1,13 @@
 # Experiment Notes By Date
 
-Last updated: 2026-06-15
+Last updated: 2026-12-05
 
 This index keeps experiment history chronological.
 Experiment notes are now grouped under per-date subdirectories.
+
+## 2026-12-05
+
+- [Form PO generalization](form_po/ARCHITECTURE.md): real 4gaBoards timer form, trace-derived parameters, strict/context-aware replay, and paired A/B/C/D controls. See the [protocol](form_po/PROTOCOL.md) and [local form results](form_po/RESULT.md).
 
 ## 2026-06-15
 

@@ -1,0 +1,8 @@
+{
+  "application": "4gaBoards 3.1.9-coverage",
+  "image": "sha256:15178cd66c98b88fba5d38972e91464a474145d2dfa7cceba8d11b22b28d3fe5",
+  "pilot": true,
+  "source": "/tmp/form-pilot-2/different_values/trial-0/D/po/traces/fcb2464628574d808c86b3510abd6aa2.json",
+  "note": "Real-browser regression fixture only; excluded from confirmatory metrics.",
+  "retained_source": "docs/experiments/form_po/pilots/form-pilot-2/different_values/trial-0/D/po/traces/fcb2464628574d808c86b3510abd6aa2.json"
+}

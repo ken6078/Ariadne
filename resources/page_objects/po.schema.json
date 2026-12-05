@@ -467,6 +467,189 @@
           "maximum": 1
         }
       }
+    },
+    {
+      "title": "Trace-derived owned multi-input form",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tags",
+        "description",
+        "source_trace_id",
+        "confidence",
+        "name",
+        "component_type",
+        "features",
+        "parameters",
+        "locators",
+        "steps",
+        "preconditions",
+        "postconditions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "source_trace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1
+        },
+        "name": {
+          "const": "ObservedForm"
+        },
+        "component_type": {
+          "const": "multi-step-form"
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "root_tag",
+            "root_role",
+            "shape",
+            "fields",
+            "buttons"
+          ],
+          "properties": {
+            "root_tag": {
+              "const": "form"
+            },
+            "root_role": {
+              "const": "dialog"
+            },
+            "shape": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "selector",
+                  "disabled",
+                  "type",
+                  "sensitive"
+                ]
+              }
+            },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "type",
+                  "disabled"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^field_[0-9]+$"
+          }
+        },
+        "locators": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "target",
+              "label"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "click",
+                  "fill",
+                  "press"
+                ]
+              },
+              "target": {
+                "enum": [
+                  "open",
+                  "control",
+                  "field",
+                  "submit"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parameter": {
+                "type": "string",
+                "pattern": "^field_[0-9]+$"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^\\{\\{field_[0-9]+\\}\\}$"
+              },
+              "key": {
+                "enum": [
+                  "ControlOrMeta+A",
+                  "Backspace"
+                ]
+              }
+            }
+          }
+        },
+        "preconditions": {
+          "const": [
+            "same-page",
+            "unique-opener",
+            "form-closed",
+            "unique-owned-fields",
+            "component-compatible"
+          ]
+        },
+        "postconditions": {
+          "const": [
+            "ordered-inputs-validated",
+            "form-closed",
+            "same-page",
+            "application-readback-verified"
+          ]
+        }
+      }
     }
   ]
 }

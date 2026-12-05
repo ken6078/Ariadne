@@ -25610,6 +25610,9 @@ def _backtrack_from_error_page(ctx: AgentContext) -> str:
 # ---------------------------------------------------------------------------
 
 def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    from strategies.form_tasks import execute_pending_form_goal
+    if execute_pending_form_goal(ctx) is not None:
+        return "CONTINUE"
     from strategies.dropdown_tasks import execute_pending_dropdown_goal
     if execute_pending_dropdown_goal(ctx) is not None:
         return "CONTINUE"
@@ -26667,6 +26670,12 @@ def run() -> int:
         with open(task_file) as stream:
             for task in json.load(stream):
                 submit_dropdown_goal(ctx.runtime, **task)
+    form_task_file = os.environ.get("FORM_TASK_FILE", "")
+    if form_task_file:
+        from strategies.form_tasks import submit_form_goal
+        with open(form_task_file) as stream:
+            for task in json.load(stream):
+                submit_form_goal(ctx.runtime, **task)
     _run_start_time = time.time()
     ctx._run_start_time = _run_start_time  # expose for helper functions
 
@@ -27029,6 +27038,11 @@ def run() -> int:
             if task_file:
                 from strategies.dropdown_tasks import task_nodes
                 if all(n.status.value in {"SUCCESS", "FAILED"} for n in task_nodes(ctx.runtime)):
+                    _set_termination_reason(ctx, "task_goals_completed")
+                    break
+            if form_task_file:
+                from strategies.form_tasks import task_nodes as form_task_nodes
+                if all(n.status.value in {"SUCCESS", "FAILED"} for n in form_task_nodes(ctx.runtime)):
                     _set_termination_reason(ctx, "task_goals_completed")
                     break
             ctx._current_step = step
