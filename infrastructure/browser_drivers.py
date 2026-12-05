@@ -120,9 +120,8 @@ class PlaywrightDriver(BrowserPort):
         # can restore cookies/localStorage instead of logging the AUT out.
         self._pending_storage_state: Optional[Dict[str, Any]] = None
         # Fully opt-in: baseline performs no PO observation or persistence.
-        from core.page_objects import POConfig, PageObjectRuntime
-        po_config = POConfig.from_env()
-        self.page_objects = PageObjectRuntime(self, po_config) if po_config.active else None
+        from core.po_runtime import create_runtime
+        self.page_objects = create_runtime(self)
 
     # -- Network interception helpers --
 

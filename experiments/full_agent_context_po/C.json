@@ -1,0 +1,11 @@
+{
+  "name": "Context-Aware PO",
+  "environment": {
+    "COMPONENT_MEMORY_ENABLED": "1",
+    "PO_RUNTIME_POLICY": "context",
+    "PO_PERSISTENCE_ADAPTER": "4gaboards",
+    "PO_TRACE_ENABLED": "1",
+    "PO_GENERATION_ENABLED": "1",
+    "PO_REUSE_ENABLED": "1"
+  }
+}

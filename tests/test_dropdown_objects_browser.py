@@ -369,3 +369,35 @@ def test_environment_revalidation_reuses_previously_failed_binding(browser):
     assert entry['successes']==1 and entry['failures']==1
     assert len(entry['reuse_history'])==2
     assert entry['reuse_history'][0]['source_trace_id']==entry['reuse_history'][1]['source_trace_id']
+
+
+@pytest.mark.parametrize('policy', ['strict', 'context'])
+def test_task_fallback_is_independent_of_po_binding_contract(browser, monkeypatch, policy):
+    """A rejected PO must not impose its replay binding contract on exploration."""
+    import strategies.dropdown_tasks as tasks
+    if policy == 'strict':
+        from experiments.context_po.baseline.page_objects import PageObjectRuntime as StrictRuntime
+        browser.page_objects = StrictRuntime(browser, browser.page_objects.config)
+    observe = tasks.observe_dropdowns
+    monkeypatch.setattr(tasks, 'observe_dropdowns', lambda page: observe(page)[:1])
+    ctx = task_context(browser, monkeypatch)
+    assert run_task(ctx, 'cold')
+    execute = browser.execute
+    def drift(command):
+        result = execute(command)
+        if command.action_name == 'navigate' and command.goal_id == 'warm':
+            browser.page.evaluate('''() => {
+              new MutationObserver(() => {
+                for (const e of document.querySelectorAll('#portal > [name="Done"]')) {
+                  e.removeAttribute('name'); e.setAttribute('role','option');
+                  e.setAttribute('aria-label','Done');
+                }
+              }).observe(document.body,{childList:true,subtree:true});
+            }''')
+        return result
+    monkeypatch.setattr(browser, 'execute', drift)
+    assert run_task(ctx, 'warm')
+    result = ctx._dropdown_last_result
+    assert result['provenance']['exploration_success']
+    assert not result['po_outcome']['replayed']
+    assert result['po_outcome']['fallback']

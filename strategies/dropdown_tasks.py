@@ -9,6 +9,8 @@ import json
 import os
 import time
 import uuid
+from urllib.parse import urlsplit
+from agent_framework import Resource
 from core.component_memory import build_component_signature
 from agent_framework import ActionCommand, PlanningNode, PlanningStatus
 from core.structured_observer import capture_structured_observer_snapshot
@@ -18,8 +20,12 @@ PREFIX = "dropdown-task:"
 
 
 def submit_dropdown_goal(runtime, *, goal, start_url, component_label, option):
+    resource_type = "DROPDOWN_GOAL:" + goal
+    runtime.orchestrator.resource_pool.add(Resource(type=resource_type, value=dict(
+        start_url=start_url, component_label=component_label, option=option)))
     node = PlanningNode(
         goal=goal,
+        pre_conditions=[resource_type],
         motivation=PREFIX
         + json.dumps(
             dict(start_url=start_url, component_label=component_label, option=option)
@@ -38,21 +44,29 @@ def task_nodes(runtime):
 
 
 def execute_pending_dropdown_goal(ctx):
+    from core.agent_logic import observe_and_fingerprint
     runtime = ctx.runtime
     nodes = [n for n in task_nodes(runtime) if n.status == PlanningStatus.PENDING]
     if not nodes:
         return None
-    node = nodes[0]
-    spec = json.loads(node.motivation[len(PREFIX) :])
+    plan = runtime.orchestrator.plan(nodes[0].goal)
+    node = next((n for n in plan if n in nodes and all(
+        runtime.orchestrator.resource_pool.has(r) for r in n.pre_conditions)), None)
+    if node is None:
+        return None
+    resources = [r for r in runtime.orchestrator.resource_pool.all() if r.type in node.pre_conditions
+                 and r.is_available()]
+    spec = resources[0].value
+    persistence_adapter = None
     driver = runtime.browser
-    runtime.orchestrator.plan(node.goal)
     runtime.planning_tree.update_node_status(node.goal, PlanningStatus.ACTIVE)
     completed = False
+    po = getattr(driver, "page_objects", None)
     error = None
     navigation_seconds = 0.0
     operation_started = None
     provenance = dict(mechanism="exploration", memory_attempted=False, memory_success=False,
-                      memory_fallback=False, learned=False, learning_seconds=0.0)
+                      memory_fallback=False, learned=False, learning_seconds=0.0, exploration_success=False)
     try:
         nav_started = time.perf_counter()
         nav = driver.execute(
@@ -62,6 +76,9 @@ def execute_pending_dropdown_goal(ctx):
             raise ValueError("Task starting location unavailable")
         navigation_seconds = time.perf_counter() - nav_started
         operation_started = time.perf_counter()
+        loop = getattr(ctx, "_loop_ctx", None)
+        if loop is not None and hasattr(loop, "graph"):
+            observe_and_fingerprint(loop, driver.observe_state())
         snapshot = capture_structured_observer_snapshot(driver.page)
         candidates = [
             c
@@ -72,6 +89,11 @@ def execute_pending_dropdown_goal(ctx):
             raise ValueError("Missing or ambiguous observed dropdown")
         component = candidates[0]
         value = spec["option"]
+        if os.environ.get("PO_PERSISTENCE_ADAPTER") == "4gaboards":
+            from core.application_persistence import FourGaBoardsPersistence
+            card_id = urlsplit(spec["start_url"]).path.rstrip("/").split("/")[-1]
+            persistence_adapter = FourGaBoardsPersistence(driver, card_id, value)
+            driver.po_persistence_evidence = persistence_adapter
 
         memory = getattr(getattr(ctx, "_loop_ctx", None), "component_memory", None)
         if os.environ.get("COMPONENT_MEMORY_ENABLED", "1") != "1":
@@ -111,29 +133,33 @@ def execute_pending_dropdown_goal(ctx):
                 memory.remember_failure(signature, "step_plan")
                 provenance["memory_fallback"] = True
 
+            exploration_actions = []
+            def dispatch(command):
+                result = driver.execute(command)
+                extra = getattr(result, "extra", {}) or {}
+                valid = bool(result.success and not extra.get("step_errors") and not extra.get("has_api_failure"))
+                exploration_actions.append(valid)
+                return valid
+
             # Fallback resumes from the observed partial state, without synthetic
             # close/reset operations. Every action is dispatched and reobserved.
             before = driver.page.locator(component["selector"]).evaluate(PROBE, value)
             if not before["open"] and not before["selected_matches"]:
-                result = driver.execute(
+                valid = dispatch(
                     ActionCommand(
                         node.goal, "click", {"selector": component["trigger_selector"]}
                     )
                 )
-                if not result.success:
+                if not valid:
                     return
                 learned_steps.append({"op": "click_anchor"})
             state = driver.page.locator(component["selector"]).evaluate(PROBE, value)
             if state["open"]:
                 from core.dropdown_objects import DropdownRuntime
 
-                binder = getattr(
-                    getattr(driver, "page_objects", None), "dropdown", None
-                )
-                if binder is None:
-                    binder = DropdownRuntime(
-                        type("BindingContext", (), {"driver": driver})()
-                    )
+                # Exploration uses the same live production binder in every arm.
+                # A selected PO's stricter replay contract cannot narrow fallback.
+                binder = DropdownRuntime(type("BindingContext", (), {"driver": driver})())
                 target = binder.bind(component, "option", value)
                 # Use the actual named child in the observed owner's portal.
                 portal = (
@@ -155,13 +181,16 @@ def execute_pending_dropdown_goal(ctx):
                     if driver.page.locator(reusable_selector.replace("{value}", value)).count() != 1:
                         reusable_selector = None
                 try:
-                    result = driver.execute(ActionCommand(node.goal, "click", {"selector": selector}))
+                    valid = dispatch(ActionCommand(node.goal, "click", {"selector": selector}))
                 finally:
                     driver.page.locator(selector).evaluate_all(
                         '(es)=>es.forEach(e=>e.removeAttribute("data-po-explore-binding"))')
-                if result.success and reusable_selector:
+                if not valid:
+                    return
+                if reusable_selector:
                     learned_steps.append({"op": "click", "sel": reusable_selector})
-            if memory is not None and selected() and len(learned_steps) == 2:
+            provenance["exploration_success"] = bool(exploration_actions and all(exploration_actions) and selected())
+            if memory is not None and provenance["exploration_success"] and len(learned_steps) == 2:
                 tick = time.perf_counter()
                 memory.remember_success(signature, "step_plan", source="exploration", steps=learned_steps)
                 provenance["learning_seconds"] += time.perf_counter() - tick
@@ -170,10 +199,10 @@ def execute_pending_dropdown_goal(ctx):
         po = getattr(driver, "page_objects", None)
         if po:
             completed = po.dropdown.select_option(component, value, node.goal, explore)
-            # Existing step plans execute through their own executor, outside the
-            # PO action recorder. Validate their result using their evidence and
-            # the shared live postcondition, without treating it as PO success.
-            if (provenance["memory_success"] and selected()
+            # Memory and live exploration use task-level action evidence and the
+            # shared postcondition. A failed PO trace cannot veto valid fallback;
+            # successful fallback never changes the recorded PO reuse result.
+            if ((provenance["memory_success"] or provenance["exploration_success"]) and selected()
                     and po.dropdown.last_outcome.get('persistence') not in {'failed', 'uncertain'}):
                 completed = True
         else:
@@ -193,14 +222,30 @@ def execute_pending_dropdown_goal(ctx):
             component=component,
             observer_element_count=snapshot["element_count"],
             po_outcome=po.dropdown.last_outcome if po else None,
+            persistence_readbacks=persistence_adapter.evidence if persistence_adapter else [],
+            planner_goals=[n.goal for n in plan],
+            resource_types=[r.type for r in resources],
         )
     except Exception as exc:
         error = type(exc).__name__ + ": " + str(exc)
         ctx._dropdown_last_result = dict(goal=node.goal, completed=False, error=error,
+            po_outcome=po.dropdown.last_outcome if po else None,
+            persistence_readbacks=persistence_adapter.evidence if persistence_adapter else [],
             navigation_seconds=navigation_seconds, provenance=provenance,
             operation_seconds=time.perf_counter()-operation_started if operation_started else 0.0)
+    if completed:
+        runtime.orchestrator.resource_pool.add(Resource(type="DROPDOWN_OPTION_SELECTED",
+            value=dict(goal=node.goal, option=spec["option"])))
+    elif getattr(ctx, "_loop_ctx", None) is not None:
+        if not hasattr(ctx._loop_ctx, "_error_feedback"):
+            ctx._loop_ctx._error_feedback = []
+        ctx._loop_ctx._error_feedback.append(
+            "Dropdown task failed: " + node.goal + ": " + str(error or
+                (ctx._dropdown_last_result.get("po_outcome") or {}).get("failure", "postcondition")))
     runtime.planning_tree.update_node_status(
         node.goal, PlanningStatus.SUCCESS if completed else PlanningStatus.FAILED
     )
+    if getattr(getattr(ctx, "_loop_ctx", None), "graph", None) is not None:
+        observe_and_fingerprint(ctx._loop_ctx, driver.observe_state())
     runtime.orchestrator.notify_node_status_changed(node)
     return completed
