@@ -533,7 +533,10 @@
               "const": "form"
             },
             "root_role": {
-              "const": "dialog"
+              "enum": [
+                "dialog",
+                ""
+              ]
             },
             "shape": {
               "type": "array",
@@ -648,12 +651,22 @@
           }
         },
         "preconditions": {
-          "const": [
-            "same-page",
-            "unique-opener",
-            "form-closed",
-            "unique-owned-fields",
-            "component-compatible"
+          "enum": [
+            [
+              "same-page",
+              "unique-opener",
+              "form-closed",
+              "unique-owned-fields",
+              "component-compatible"
+            ],
+            [
+              "same-page",
+              "unique-opener",
+              "form-closed",
+              "unique-owned-fields",
+              "component-compatible",
+              "observed-page-context"
+            ]
           ]
         },
         "postconditions": {
@@ -669,21 +682,48 @@
               "form-closed",
               "observed-navigation-verified",
               "application-readback-verified"
+            ],
+            [
+              "ordered-inputs-validated",
+              "owned-form-open-reset",
+              "same-page",
+              "application-readback-verified"
             ]
           ]
         },
         "completion": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "destination_template"
-          ],
-          "properties": {
-            "destination_template": {
-              "type": "string",
-              "pattern": "^/.*\\{\\{resource_id\\}\\}.*$"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "destination_template"
+              ],
+              "properties": {
+                "destination_template": {
+                  "type": "string",
+                  "pattern": "^/.*\\{\\{resource_id\\}\\}.*$"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "form_state",
+                "context_url"
+              ],
+              "properties": {
+                "form_state": {
+                  "const": "open-reset"
+                },
+                "context_url": {
+                  "type": "string",
+                  "pattern": "^https?://"
+                }
+              }
             }
-          }
+          ]
         },
         "opener_features": {
           "type": "object",
@@ -705,7 +745,106 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "features": {
+                "properties": {
+                  "root_role": {
+                    "const": ""
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "completion"
+            ],
+            "properties": {
+              "preconditions": {
+                "const": [
+                  "same-page",
+                  "unique-opener",
+                  "form-closed",
+                  "unique-owned-fields",
+                  "component-compatible",
+                  "observed-page-context"
+                ]
+              },
+              "postconditions": {
+                "const": [
+                  "ordered-inputs-validated",
+                  "owned-form-open-reset",
+                  "same-page",
+                  "application-readback-verified"
+                ]
+              },
+              "completion": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "form_state",
+                  "context_url"
+                ],
+                "properties": {
+                  "form_state": {
+                    "const": "open-reset"
+                  },
+                  "context_url": {
+                    "type": "string",
+                    "pattern": "^https?://"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "preconditions": {
+                "const": [
+                  "same-page",
+                  "unique-opener",
+                  "form-closed",
+                  "unique-owned-fields",
+                  "component-compatible"
+                ]
+              },
+              "postconditions": {
+                "enum": [
+                  [
+                    "ordered-inputs-validated",
+                    "form-closed",
+                    "same-page",
+                    "application-readback-verified"
+                  ],
+                  [
+                    "ordered-inputs-validated",
+                    "form-closed",
+                    "observed-navigation-verified",
+                    "application-readback-verified"
+                  ]
+                ]
+              },
+              "completion": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "destination_template"
+                ],
+                "properties": {
+                  "destination_template": {
+                    "type": "string",
+                    "pattern": "^/.*\\{\\{resource_id\\}\\}.*$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

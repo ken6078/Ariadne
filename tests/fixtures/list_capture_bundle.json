@@ -1,0 +1,1468 @@
+{
+  "events": [
+    {
+      "after": 386,
+      "api": "Page.click",
+      "args": [
+        "button:has-text(\"Add list\")"
+      ],
+      "before": 385,
+      "element": {
+        "checked": null,
+        "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Board_addListButton__e+3yA",
+        "controls": null,
+        "field_selector": null,
+        "form_id": null,
+        "href": null,
+        "name": "Add List",
+        "role": null,
+        "tag": "button",
+        "type": "button",
+        "value": ""
+      },
+      "kind": "assessment_browser_action",
+      "seconds": 98.27363407799999,
+      "source_goal": "submit_form",
+      "success": true,
+      "target": "<Page url='http://localhost:3330/boards/1923838053932074011'>",
+      "task_id": "exploration:pilot-root"
+    },
+    {
+      "after": 393,
+      "api": "Page.fill",
+      "args": [
+        "textarea[name=\"name\"]",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "before": 392,
+      "element": {
+        "checked": null,
+        "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+        "controls": null,
+        "field_selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+        "form_id": "form-4",
+        "href": null,
+        "name": "Enter list name...",
+        "role": null,
+        "tag": "textarea",
+        "type": "textarea",
+        "value": ""
+      },
+      "kind": "assessment_browser_action",
+      "seconds": 98.67406156100003,
+      "source_goal": "isp_fill",
+      "success": true,
+      "target": "<Page url='http://localhost:3330/boards/1923838053932074011'>",
+      "task_id": "exploration:pilot-root"
+    },
+    {
+      "ack": "10",
+      "connection": 17,
+      "data": {
+        "isCollapsed": false,
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "position": 65535
+      },
+      "kind": "socket_request",
+      "operation": "post",
+      "route": "/api/boards/1923838053932074011/lists",
+      "seconds": 99.13458417600009
+    },
+    {
+      "ack": "10",
+      "connection": 17,
+      "kind": "socket_ack",
+      "response": [
+        {
+          "body": {
+            "item": {
+              "boardId": "1923838053932074011",
+              "createdAt": "2026-12-06T04:22:51.000Z",
+              "id": "1923838084508550173",
+              "isCollapsed": false,
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "position": 65535,
+              "updatedAt": null
+            }
+          },
+          "headers": {
+            "X-Exit": "success"
+          },
+          "statusCode": 200
+        }
+      ],
+      "seconds": 99.14371793700002
+    },
+    {
+      "after": 396,
+      "api": "ElementHandle.click",
+      "args": [],
+      "before": 395,
+      "element": {
+        "checked": null,
+        "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+        "controls": null,
+        "field_selector": null,
+        "form_id": "form-4",
+        "href": null,
+        "name": "Add list",
+        "role": null,
+        "tag": "button",
+        "type": "submit",
+        "value": ""
+      },
+      "kind": "assessment_browser_action",
+      "seconds": 99.192081487,
+      "source_goal": "isp_fill",
+      "success": true,
+      "target": "JSHandle@<button type=\"submit\" title=\"Add list\" class=\"Button_button__MyUo6 Button_submit__6X4EX\">Add list</button>",
+      "task_id": "exploration:pilot-root"
+    }
+  ],
+  "final": {
+    "attachment": [],
+    "board": [
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "github_repo": "",
+        "id": 1923422248249590790,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "Alpha",
+        "position": 65535,
+        "project_id": 1923422248039875587,
+        "updated_at": null
+      },
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "github_repo": "",
+        "id": 1923422248803238927,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "Beta",
+        "position": 65535,
+        "project_id": 1923422248677409804,
+        "updated_at": null
+      },
+      {
+        "created_at": "2026-12-06T04:22:47",
+        "github_repo": "",
+        "id": 1923838053932074011,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "position": 65535,
+        "project_id": 1923837349951702040,
+        "updated_at": null
+      },
+      {
+        "created_at": "2026-12-06T04:22:57",
+        "github_repo": "",
+        "id": 1923838133816788001,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "New28da8d",
+        "position": 65535,
+        "project_id": 1923838131258262558,
+        "updated_at": null
+      },
+      {
+        "created_at": "2026-12-06T04:23:21",
+        "github_repo": "",
+        "id": 1923838336561054755,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "Agent Tester",
+        "position": 131070,
+        "project_id": 1923838131258262558,
+        "updated_at": null
+      }
+    ],
+    "board_membership": [
+      {
+        "board_id": 1923422248249590790,
+        "can_comment": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248257979399,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "board_id": 1923422248803238927,
+        "can_comment": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248820016144,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "board_id": 1923838053932074011,
+        "can_comment": null,
+        "created_at": "2026-12-06T04:22:47",
+        "id": 1923838053948851228,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "board_id": 1923838133816788001,
+        "can_comment": null,
+        "created_at": "2026-12-06T04:22:57",
+        "id": 1923838133825176610,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "board_id": 1923838336561054755,
+        "can_comment": null,
+        "created_at": "2026-12-06T04:23:21",
+        "id": 1923838336569443364,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      }
+    ],
+    "card": [
+      {
+        "board_id": 1923422248249590790,
+        "comment_count": 0,
+        "cover_attachment_id": null,
+        "created_at": "2026-12-05T14:36:39",
+        "creator_user_id": 1923422246840304641,
+        "description": null,
+        "due_date": null,
+        "id": 1923422248576746506,
+        "list_id": 1923422248383808520,
+        "name": "Alpha evaluation card",
+        "position": 65535,
+        "timer": null,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "comment_count": 0,
+        "cover_attachment_id": null,
+        "created_at": "2026-12-05T14:36:39",
+        "creator_user_id": 1923422246840304641,
+        "description": null,
+        "due_date": null,
+        "id": 1923422249122006035,
+        "list_id": 1923422248912290833,
+        "name": "Beta evaluation card",
+        "position": 65535,
+        "timer": null,
+        "updated_at": null
+      }
+    ],
+    "card_label": [],
+    "card_membership": [],
+    "core": [
+      {
+        "created_at": "2026-12-05T14:36:33.896",
+        "id": 0,
+        "local_registration_enabled": true,
+        "registration_enabled": true,
+        "sso_registration_enabled": true,
+        "updated_at": null
+      }
+    ],
+    "label": [],
+    "list": [
+      {
+        "board_id": 1923422248249590790,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248383808520,
+        "is_collapsed": false,
+        "name": "Todo",
+        "position": 65535,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248249590790,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248476083209,
+        "is_collapsed": false,
+        "name": "Done",
+        "position": 131070,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248912290833,
+        "is_collapsed": false,
+        "name": "Todo",
+        "position": 65535,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422249004565522,
+        "is_collapsed": false,
+        "name": "Done",
+        "position": 131070,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923838053932074011,
+        "created_at": "2026-12-06T04:22:51",
+        "id": 1923838084508550173,
+        "is_collapsed": false,
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "position": 65535,
+        "updated_at": null
+      }
+    ],
+    "project": [
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248039875587,
+        "name": "Evaluation Alpha",
+        "updated_at": null
+      },
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248677409804,
+        "name": "Evaluation Beta",
+        "updated_at": null
+      },
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-06T04:21:23",
+        "id": 1923837349951702040,
+        "name": "Agent Tester",
+        "updated_at": null
+      },
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-06T04:22:56",
+        "id": 1923838131258262558,
+        "name": "Newc82fb3",
+        "updated_at": null
+      }
+    ],
+    "project_manager": [
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248048264196,
+        "project_id": 1923422248039875587,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248694187021,
+        "project_id": 1923422248677409804,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "created_at": "2026-12-06T04:21:23",
+        "id": 1923837349960090649,
+        "project_id": 1923837349951702040,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "created_at": "2026-12-06T04:22:56",
+        "id": 1923838131266651167,
+        "project_id": 1923838131258262558,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      }
+    ],
+    "task": [],
+    "user_account": [
+      {
+        "avatar": null,
+        "created_at": "2026-12-05T14:36:39",
+        "deleted_at": null,
+        "email": "po-evaluation@selab.test",
+        "id": 1923422246840304641,
+        "is_admin": true,
+        "last_login": null,
+        "name": "Agent Tester",
+        "organization": "TestCorp Ltd",
+        "password_changed_at": null,
+        "phone": "+1234567890",
+        "sso_google_email": null,
+        "updated_at": "2026-12-06T04:21:26",
+        "username": null
+      }
+    ],
+    "user_prefs": [
+      {
+        "attachments_shown": true,
+        "comment_mode": "edit",
+        "comments_shown": true,
+        "created_at": "2026-12-05T14:36:39",
+        "default_view": "board",
+        "description_mode": "edit",
+        "description_shown": true,
+        "id": 1923422246840304641,
+        "language": null,
+        "sidebar_compact": false,
+        "subscribe_to_own_cards": false,
+        "tasks_shown": true,
+        "updated_at": null
+      }
+    ]
+  },
+  "initial": {
+    "attachment": [],
+    "board": [
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "github_repo": "",
+        "id": 1923422248249590790,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "Alpha",
+        "position": 65535,
+        "project_id": 1923422248039875587,
+        "updated_at": null
+      },
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "github_repo": "",
+        "id": 1923422248803238927,
+        "is_github_connected": false,
+        "is_imported_board": false,
+        "name": "Beta",
+        "position": 65535,
+        "project_id": 1923422248677409804,
+        "updated_at": null
+      }
+    ],
+    "board_membership": [
+      {
+        "board_id": 1923422248249590790,
+        "can_comment": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248257979399,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "board_id": 1923422248803238927,
+        "can_comment": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248820016144,
+        "migrate_added_project_managers": false,
+        "role": "editor",
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      }
+    ],
+    "card": [
+      {
+        "board_id": 1923422248249590790,
+        "comment_count": 0,
+        "cover_attachment_id": null,
+        "created_at": "2026-12-05T14:36:39",
+        "creator_user_id": 1923422246840304641,
+        "description": null,
+        "due_date": null,
+        "id": 1923422248576746506,
+        "list_id": 1923422248383808520,
+        "name": "Alpha evaluation card",
+        "position": 65535,
+        "timer": null,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "comment_count": 0,
+        "cover_attachment_id": null,
+        "created_at": "2026-12-05T14:36:39",
+        "creator_user_id": 1923422246840304641,
+        "description": null,
+        "due_date": null,
+        "id": 1923422249122006035,
+        "list_id": 1923422248912290833,
+        "name": "Beta evaluation card",
+        "position": 65535,
+        "timer": null,
+        "updated_at": null
+      }
+    ],
+    "card_label": [],
+    "card_membership": [],
+    "core": [
+      {
+        "created_at": "2026-12-05T14:36:33.896",
+        "id": 0,
+        "local_registration_enabled": true,
+        "registration_enabled": true,
+        "sso_registration_enabled": true,
+        "updated_at": null
+      }
+    ],
+    "label": [],
+    "list": [
+      {
+        "board_id": 1923422248249590790,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248383808520,
+        "is_collapsed": false,
+        "name": "Todo",
+        "position": 65535,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248249590790,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248476083209,
+        "is_collapsed": false,
+        "name": "Done",
+        "position": 131070,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248912290833,
+        "is_collapsed": false,
+        "name": "Todo",
+        "position": 65535,
+        "updated_at": null
+      },
+      {
+        "board_id": 1923422248803238927,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422249004565522,
+        "is_collapsed": false,
+        "name": "Done",
+        "position": 131070,
+        "updated_at": null
+      }
+    ],
+    "project": [
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248039875587,
+        "name": "Evaluation Alpha",
+        "updated_at": null
+      },
+      {
+        "background": null,
+        "background_image": null,
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248677409804,
+        "name": "Evaluation Beta",
+        "updated_at": null
+      }
+    ],
+    "project_manager": [
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248048264196,
+        "project_id": 1923422248039875587,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      },
+      {
+        "created_at": "2026-12-05T14:36:39",
+        "id": 1923422248694187021,
+        "project_id": 1923422248677409804,
+        "updated_at": null,
+        "user_id": 1923422246840304641
+      }
+    ],
+    "task": [],
+    "user_account": [
+      {
+        "avatar": null,
+        "created_at": "2026-12-05T14:36:39",
+        "deleted_at": null,
+        "email": "po-evaluation@selab.test",
+        "id": 1923422246840304641,
+        "is_admin": true,
+        "last_login": null,
+        "name": "PO Evaluation",
+        "organization": null,
+        "password_changed_at": null,
+        "phone": null,
+        "sso_google_email": null,
+        "updated_at": null,
+        "username": null
+      }
+    ],
+    "user_prefs": [
+      {
+        "attachments_shown": true,
+        "comment_mode": "edit",
+        "comments_shown": true,
+        "created_at": "2026-12-05T14:36:39",
+        "default_view": "board",
+        "description_mode": "edit",
+        "description_shown": true,
+        "id": 1923422246840304641,
+        "language": null,
+        "sidebar_compact": false,
+        "subscribe_to_own_cards": false,
+        "tasks_shown": true,
+        "updated_at": null
+      }
+    ]
+  },
+  "readback": {
+    "ack": "10",
+    "connection": 17,
+    "item": {
+      "boardId": "1923838053932074011",
+      "createdAt": "2026-12-06T04:22:51.000Z",
+      "id": "1923838084508550173",
+      "isCollapsed": false,
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "position": 65535,
+      "updatedAt": null
+    },
+    "resource_id": "1923838084508550173",
+    "route": "/api/boards/1923838053932074011"
+  },
+  "snapshots": [
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        }
+      ],
+      "id": 385,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    },
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Enter list name...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > textarea",
+          "tag": "textarea",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_cancel__i-EPc",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Cancel",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(1)",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Add list",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(2)",
+          "tag": "button",
+          "type": "submit",
+          "value": ""
+        }
+      ],
+      "id": 386,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    },
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Enter list name...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > textarea",
+          "tag": "textarea",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_cancel__i-EPc",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Cancel",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(1)",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Add list",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(2)",
+          "tag": "button",
+          "type": "submit",
+          "value": ""
+        }
+      ],
+      "id": 392,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    },
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Enter list name...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > textarea",
+          "tag": "textarea",
+          "type": null,
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_cancel__i-EPc",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Cancel",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(1)",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Add list",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(2)",
+          "tag": "button",
+          "type": "submit",
+          "value": ""
+        }
+      ],
+      "id": 393,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": false,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    },
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Enter list name...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > textarea",
+          "tag": "textarea",
+          "type": null,
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_cancel__i-EPc",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Cancel",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(1)",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Add list",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div > form > div > button:nth-of-type(2)",
+          "tag": "button",
+          "type": "submit",
+          "value": ""
+        }
+      ],
+      "id": 395,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": false,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    },
+    {
+      "elements": [
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz Filter_field__o6Dvb",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter boards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Filter_inputButton__c0VId",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Toggle filter: boards/projects [Tab]",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(1) > div > form > button",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": false,
+          "classes": "Input_input__dm9cz CardSearch_field__V8zps",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Filter cards...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > form > input",
+          "tag": "input",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Enter list name...",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div:nth-of-type(2) > form > textarea",
+          "tag": "textarea",
+          "type": null,
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_cancel__i-EPc",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Cancel",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div:nth-of-type(2) > form > div > button:nth-of-type(1)",
+          "tag": "button",
+          "type": "button",
+          "value": ""
+        },
+        {
+          "checked": null,
+          "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+          "controls": null,
+          "disabled": false,
+          "expanded": null,
+          "haspopup": null,
+          "href": null,
+          "name": "Add list",
+          "owner": "FORM",
+          "readonly": false,
+          "role": null,
+          "selector": "body > div:nth-of-type(1) > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div:nth-of-type(2) > div > div > div:nth-of-type(2) > form > div > button:nth-of-type(2)",
+          "tag": "button",
+          "type": "submit",
+          "value": ""
+        }
+      ],
+      "id": 396,
+      "po_form": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "url": "http://localhost:3330/boards/1923838053932074011"
+    }
+  ]
+}

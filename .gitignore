@@ -91,3 +91,4 @@ key.sh
 /tests/fixtures/board_capture_bundle.provenance.json
 /tests/fixtures/board_creation_trace.provenance.json
 /tests/fixtures/creation_exploration_trace.provenance.json
+/tests/fixtures/list_creation_provenance.json

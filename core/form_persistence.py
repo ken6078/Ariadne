@@ -63,3 +63,42 @@ class BoardCreationPersistence(ProjectCreationPersistence):
         if not response.ok:return None
         return [r for r in response.json().get('included',{}).get('boards',[])
                 if str(r.get('projectId'))==self.parent_id]
+
+
+class ListCreationPersistence(BoardCreationPersistence):
+    """Read newly created lists in the explicitly requested board context."""
+    evidence_key='matched_lists'
+
+    def bind_context(self,source_url,target_url):
+        """Explicit board-to-board binding, supported by both live parent GETs.
+
+        The generic runtime still validates the exposed owned form. This adapter
+        cannot authorize a different origin, entity route or implicit parent.
+        """
+        import re
+        source=urlsplit(source_url);target=urlsplit(target_url)
+        expected=urlsplit(self.base)
+        result=dict(status='uncertain',source_url=source_url,target_url=target_url,parents=[])
+        if (source.scheme,source.netloc)!=(expected.scheme,expected.netloc) or (target.scheme,target.netloc)!=(expected.scheme,expected.netloc):return result
+        if target.path!='/boards/'+self.parent_id or source.query or target.query or source.fragment or target.fragment:return result
+        if not re.fullmatch(r'/boards/[0-9]+',source.path):return result
+        token=next((c['value'] for c in self.driver.page.context.cookies([self.base]) if c['name']=='accessToken'),None)
+        if not token:return result
+        for path in (source.path,target.path):
+            response=self.driver.page.context.request.get(self.base+'/api'+path,headers={'Authorization':'Bearer '+token},timeout=5000)
+            item=response.json().get('item',{}) if response.ok else {}
+            if str(item.get('id'))!=path.split('/')[-1] or not item.get('projectId'):return result
+            result['parents'].append(dict(id=str(item['id']),project_id=str(item['projectId']),http_status=response.status))
+        if self.initial is not None:result['status']='verified'
+        self.evidence.append(dict(context_binding=result))
+        return result
+
+    def _read(self):
+        page=self.driver.page
+        token=next((c['value'] for c in page.context.cookies([self.base]) if c['name']=='accessToken'),None)
+        if not token:return None
+        response=page.context.request.get(self.base+'/api/boards/'+self.parent_id,
+            headers={'Authorization':'Bearer '+token},timeout=5000)
+        if not response.ok:return None
+        return [r for r in response.json().get('included',{}).get('lists',[])
+                if str(r.get('boardId'))==self.parent_id]

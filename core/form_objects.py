@@ -1,7 +1,7 @@
 """Trace-derived multi-input forms. No application routes, field names or workflows.
 
 The semantic contract is separate from Dropdown matching. Ownership is a unique
-visible form in a dialog. Only explicitly labelled text inputs are supported.
+visible form. Only explicitly labelled text inputs are supported.
 """
 from __future__ import annotations
 import hashlib
@@ -22,7 +22,9 @@ POST = ['ordered-inputs-validated', 'form-closed', 'same-page', 'application-rea
 # Labels survive passive wrappers and name/id changes. Never use page-wide text.
 PROBE = r"""() => {
  const visible=e=>e.checkVisibility() && !!(e.offsetWidth||e.offsetHeight);
- const forms=[...document.querySelectorAll('[role="dialog"] form')].filter(visible);
+ const dialogs=[...document.querySelectorAll('[role="dialog"] form')].filter(visible);
+ const forms=dialogs.length?dialogs:[...document.forms].filter(f=>visible(f) &&
+   [...f.querySelectorAll('input,textarea')].some(visible) && f.querySelector('button[type="submit"]'));
  if(forms.length!==1)return {open:false,ambiguous:forms.length>1,fields:[],buttons:[]};
  const f=forms[0], dialog=f.closest('[role="dialog"]');
  const label=e=>e.getAttribute('aria-label') || (e.labels?.length===1?e.labels[0].textContent.trim():'') ||
@@ -42,7 +44,8 @@ PROBE = r"""() => {
    expanded:e.closest('[aria-haspopup]').getAttribute('aria-expanded'),
    popup:e.closest('[aria-haspopup]').getAttribute('aria-haspopup')}));
  const buttons=[...f.querySelectorAll('button')].filter(visible).map(e=>({label:e.getAttribute('aria-label')||e.title||e.textContent.trim(),type:e.type,disabled:e.disabled}));
- return {open:true,ambiguous:false,fields,buttons,root_tag:f.tagName.toLowerCase(),root_role:dialog.getAttribute('role'),
+ return {open:true,ambiguous:false,fields,buttons,root_tag:f.tagName.toLowerCase(),root_role:dialog?.getAttribute('role')||'',
+   ...(!dialog?{input_reset:inputs.filter(e=>!auxiliary(e)).every(e=>e.value==='')}:{}),
    component_id:(f.__poFormId ||= 'form-'+(window.__poFormSeq=(window.__poFormSeq||0)+1)),
    shape:[...f.querySelectorAll('*')].map(e=>e.tagName.toLowerCase()),
    ...(auxiliary_fields.length?{auxiliary_fields}:{}),
@@ -54,8 +57,13 @@ def probe(page):
 
 
 def root(page):
-    forms=page.locator('[role="dialog"] form:visible')
-    if forms.count()!=1:
+    state=probe(page)
+    if not state.get('open') or state.get('ambiguous'):
+        raise ValueError('Missing unique owned form')
+    forms=page.locator('form:visible')
+    forms=next((forms.nth(i) for i in range(forms.count())
+                if forms.nth(i).evaluate('(e,id)=>e.__poFormId===id',state['component_id'])),None)
+    if forms is None:
         raise ValueError('Missing unique owned form')
     return forms
 
@@ -123,13 +131,24 @@ def is_submission(action):
     return action.get('binding',{}).get('kind')=='submit' or (
         action.get('action')=='press' and action.get('key')=='Enter' and
         action.get('binding',{}).get('kind')=='field' and
-        action.get('before',{}).get('open') and not action.get('after',{}).get('open'))
+        action.get('before',{}).get('open') and (not action.get('after',{}).get('open') or
+        action.get('before',{}).get('root_role')==''))
+
+
+def inline_completion(actions, completion):
+    """UI reset is supporting evidence; independent persistence is still mandatory."""
+    if not actions or not completion or completion.get('form_state')!='open-reset':return False
+    last=actions[-1];after=last.get('after',{})
+    return bool(completion.get('context_url') and after.get('open') and after.get('input_reset') is True
+                and after.get('root_role')=='' and is_submission(last)
+                and all(a.get('page_url_before',completion['context_url'])==a.get('page_url_after',completion['context_url'])==completion['context_url'] for a in actions)
+                and all(a['page_before']==a['page_after']==actions[0]['page_before'] for a in actions))
 
 
 class FormAnalyzer:
     @staticmethod
     def segment(actions):
-        """Infer boundaries from observed closed->open and open->closed transitions.
+        """Infer windows from reveal and owned submission/closure transitions.
 
         Navigation, task/page discontinuity, failed actions or a second opening
         invalidate the current window. No application step count is prescribed.
@@ -144,7 +163,7 @@ class FormAnalyzer:
                 pending=[a]
             elif pending:
                 pending.append(a)
-                if before.get('open') and not after.get('open'):
+                if before.get('open') and (not after.get('open') or is_submission(a)):
                     windows.append(pending); pending=[]
         return windows
 
@@ -155,6 +174,8 @@ class FormAnalyzer:
         if len(windows)!=1 or windows[0]!=actions or len(actions)<3:
             return False
         if trace.get('persistence')!='verified':
+            return False
+        if (actions[-1].get('after',{}).get('open') or actions[0]['after'].get('root_role')=='') and not inline_completion(actions,trace.get('completion')):
             return False
         if not all(a.get('execution_success') and a.get('validated') and not a.get('sensitive') and not a.get('application_failure')
                    and a['page_before']==actions[0]['page_before']
@@ -175,7 +196,7 @@ class FormAnalyzer:
         if any(f.get('sensitive') or f.get('expanded')!='false' or f.get('value') for f in auxiliary):return False
         for action in actions[1:]:
             for state in (action.get('before',{}),action.get('after',{})):
-                if state.get('open') and (state.get('auxiliary_fields',[])!=auxiliary or inventory_contract(state)!=expected_inventory):
+                if state.get('open') and (state.get('root_role')!=actions[0]['after'].get('root_role') or state.get('auxiliary_fields',[])!=auxiliary or inventory_contract(state)!=expected_inventory):
                     return False
         if any(not f['label'] or f['sensitive'] or f['tag'] not in {'input','textarea'} for f in actions[0]['after']['fields']):
             return False
@@ -216,7 +237,10 @@ class FormGenerator:
             po['opener_features']={k:meta[k] for k in ('tag','type','classes')}
         if trace.get('completion'):
             po['completion']=trace['completion']
-            po['postconditions']=[p if p!='same-page' else 'observed-navigation-verified' for p in POST]
+            if trace['completion'].get('form_state')=='open-reset':
+                po['postconditions']=[p if p!='form-closed' else 'owned-form-open-reset' for p in POST]
+                po['preconditions']=PRE+['observed-page-context']
+            else:po['postconditions']=[p if p!='same-page' else 'observed-navigation-verified' for p in POST]
         from core.page_objects import validate_po
         validate_po(po)
         return po
@@ -245,6 +269,13 @@ class FormRuntime:
             binding['kind']='control' if before.get('open') else 'open'
         if any(f.get('sensitive') for f in before['fields']+before.get('auxiliary_fields',[])):
             raise SemanticMismatch('Sensitive form is outside the supported contract')
+        # A transport/browser exception can happen after dispatching a write,
+        # before an action result is recorded. Preserve the attempt separately
+        # from operation success so the open-form path cannot blindly retry it.
+        if before.get('root_role')=='' and target_owned and (
+                command.action_name=='click' and meta.get('type')=='submit' or
+                command.action_name=='press' and command.params.get('key')=='Enter' and binding['kind']=='field'):
+            ctx['submission_attempted']=True
         result=execute(command)
         after=probe(page);extra=getattr(result,'extra',{}) or {}
         if after.get('open') and not ctx.get('owner'):ctx['owner']=after['component_id']
@@ -254,7 +285,9 @@ class FormRuntime:
             valid=bool(valid and binding['kind']=='field' and not next(f for f in before['fields'] if f['label']==binding['label'])['disabled']
                 and target.input_value()==value and target.evaluate('e=>e.validity.valid'))
         elif command.action_name=='press':
-            valid=bool(valid and binding['kind']=='field' and (command.params.get('key') in {'ControlOrMeta+A','Backspace'} or (command.params.get('key')=='Enter' and before.get('open') and not after.get('open'))))
+            valid=bool(valid and binding['kind']=='field' and (command.params.get('key') in {'ControlOrMeta+A','Backspace'} or (command.params.get('key')=='Enter' and before.get('open') and (not after.get('open') or before.get('root_role')==''))))
+        elif before.get('open') and before.get('root_role')=='' and target_owned and meta.get('type')=='submit':
+            binding['kind']='submit'
         elif before.get('open') and not after.get('open'):
             binding['kind']='submit'
             valid=bool(valid and target_owned and meta.get('type')=='submit')
@@ -291,19 +324,28 @@ class FormRuntime:
             trace['network_evidence']=network.requests
         finally:
             trace['network_evidence']=network.requests
+            if self.context.get('submission_attempted'):trace['submission_attempted']=True
+            if (completion is None and trace['actions'] and
+                    trace['actions'][0]['after'].get('root_role')=='' and
+                    trace['actions'][-1]['after'].get('open') and is_submission(trace['actions'][-1])):
+                completion={'form_state':'open-reset','context_url':self.context['start_url']}
             self.context=None
             try:trace['persistence']=readback()
             except Exception:trace['persistence']='uncertain'
             trace['independent_evidence']=getattr(readback,'evidence',[])
             if completion:
                 trace['completion']=completion
-                resource_id=getattr(readback,'resource_id',None)
-                expected=completion['destination_template'].replace('{{resource_id}}',str(resource_id))
-                if resource_id:
-                    try:rt.driver.page.wait_for_url(lambda u: urlsplit(u).path==expected,timeout=3000)
-                    except Exception:pass
-                trace['navigation_verified']=bool(resource_id and urlsplit(rt.driver.page.url).path==expected)
-                if not trace['navigation_verified']:trace['persistence']='uncertain'
+                if completion.get('form_state')=='open-reset':
+                    if rt.driver.page.url!=completion['context_url'] or not inline_completion(trace['actions'],completion):
+                        trace['persistence']='uncertain'
+                else:
+                    resource_id=getattr(readback,'resource_id',None)
+                    expected=completion['destination_template'].replace('{{resource_id}}',str(resource_id))
+                    if resource_id:
+                        try:rt.driver.page.wait_for_url(lambda u: urlsplit(u).path==expected,timeout=3000)
+                        except Exception:pass
+                    trace['navigation_verified']=bool(resource_id and urlsplit(rt.driver.page.url).path==expected)
+                    if not trace['navigation_verified']:trace['persistence']='uncertain'
             trace['accepted']=FormAnalyzer.qualifies(trace)
             rt.recorder.save(trace);self.last_trace=trace
         return trace
@@ -331,8 +373,18 @@ class FormRuntime:
                 and p['steps'][0]['label']==identity['opener'] and p['steps'][-1]['label']==identity['submit']),None)
         rebound=False
         if candidate:
+            effective_completion=dict(candidate.get('completion') or {})
+            context_binding=None
             def replay():
-                nonlocal match,rebound
+                nonlocal match,rebound,context_binding
+                context_url=candidate.get('completion',{}).get('context_url')
+                if context_url and page.url!=context_url:
+                    binder=getattr(readback,'bind_context',None)
+                    context_binding=binder(context_url,page.url) if binder else None
+                    if not (context_binding and context_binding.get('status')=='verified' and
+                            context_binding.get('source_url')==context_url and context_binding.get('target_url')==page.url):
+                        raise SemanticMismatch('Observed page context changed')
+                    effective_completion['context_url']=page.url
                 # The first action opens non-destructively; exposed contract must be checked before editing.
                 for i,step in enumerate(candidate['steps']):
                     state=probe(page)
@@ -352,18 +404,23 @@ class FormRuntime:
                         else:self.dispatch(task,'press',target,key=step['key'])
                     else:
                         self.dispatch(task,step['action'],button(page,step['label'],state.get('open',False),candidate.get('opener_features') if i==0 else None))
-            try:trace=self.operation(task,replay,readback,True,candidate.get('completion'))
+            try:trace=self.operation(task,replay,readback,True,effective_completion or None)
             except Exception as exc:error=exc;trace=self.last_trace or {}
+            if context_binding:
+                trace['context_binding']=context_binding
+                rt.recorder.save(trace)
             success=trace.get('accepted',False)
             reason='postconditions-passed' if success else classify_failure(trace.get('actions',[]),None if isinstance(error,FormValidationError) else error).value
-            if trace.get('persistence')=='uncertain' and trace.get('actions') and is_submission(trace['actions'][-1]):
+            attempted_submit=bool(trace.get('submission_attempted') or trace.get('actions') and is_submission(trace['actions'][-1]))
+            if trace.get('persistence')=='uncertain' and attempted_submit:
                 reason=Failure.UNCERTAIN.value
             self.last_outcome=dict(replayed=success,attempted=True,fallback=False,completed=success,
                 failure=None if success else reason,dynamic_rebound=rebound,matching=match.evidence if match else {},
                 trace_id=trace.get('id'),persistence=trace.get('persistence'))
             rt.repository.replay_result(candidate['id'],success,task,reason,context=scope,evidence=self.last_outcome)
             if boundary:boundary(success,self.last_outcome)
-            if success or (trace.get('persistence') in {'verified','uncertain'} and trace.get('actions') and is_submission(trace['actions'][-1])):
+            if success or (attempted_submit and
+                           (trace.get('persistence') in {'verified','uncertain'} or candidate['features']['root_role']=='')):
                 return success
         else:
             self.last_outcome=dict(replayed=False,attempted=False,fallback=False,completed=False,failure='no-generated-po')
@@ -412,14 +469,14 @@ class FormObservationAnalyzer:
                 if before.get('component_id')!=owner or target.get('form_id')!=owner:
                     pending=[];continue
                 a['component_id']=owner
-                if a['action']=='fill' or (a['action']=='press' and a.get('key')=='Enter' and not after.get('open')):
+                if a['action']=='fill' or (a['action']=='press' and a.get('key')=='Enter' and (not after.get('open') or before.get('root_role')=='')):
                     fields=before.get('fields',[])
                     matches=[(i,f) for i,f in enumerate(fields) if f['selector']==target.get('field_selector')]
                     if len(matches)!=1:pending=[];continue
                     i,f=matches[0]
                     a['binding']=dict(kind='field',label=f['label'],parameter='field_'+str(i))
                     if a['action']=='fill':a['parameters']={'value':'{{field_'+str(i)+'}}'}
-                elif a['action']=='click' and not after.get('open') and target.get('type')=='submit':
+                elif a['action']=='click' and target.get('type')=='submit':
                     a['binding']={'kind':'submit','label':target['name']}
                 else:
                     pending=[];continue
@@ -446,6 +503,10 @@ class FormObservationAnalyzer:
                     evidence={'status':'uncertain','error':type(exc).__name__}
                 trace['independent_evidence']=evidence
                 trace['persistence']=evidence.get('status','uncertain')
+                if after.get('open') and before.get('root_role')=='':
+                    context_url=pending[0].get('page_url_before')
+                    if context_url and all(x.get('page_url_after')==context_url for x in pending):
+                        trace['completion']={'form_state':'open-reset','context_url':context_url}
                 if evidence.get('completion'):
                     trace['completion']=evidence['completion']
                     trace['navigation_verified']=bool(evidence.get('status')=='verified')

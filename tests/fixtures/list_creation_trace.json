@@ -1,0 +1,444 @@
+{
+  "accepted": true,
+  "actions": [
+    {
+      "action": "click",
+      "actual_target": {
+        "checked": null,
+        "classes": "Button_button__MyUo6 Button_iconButton__7iUUG Board_addListButton__e+3yA",
+        "controls": null,
+        "field_selector": null,
+        "form_id": null,
+        "href": null,
+        "name": "Add List",
+        "role": null,
+        "tag": "button",
+        "type": "button",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "binding": {
+        "kind": "open",
+        "label": "Add List"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": null,
+      "key": "",
+      "locator": "button:has-text(\"Add list\")",
+      "page_after": "165738b01272c356",
+      "page_before": "165738b01272c356",
+      "page_url_after": "http://localhost:3330/boards/1923838053932074011",
+      "page_url_before": "http://localhost:3330/boards/1923838053932074011",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 1,
+      "source_goal": "submit_form",
+      "source_reference": {
+        "after_snapshot": 386,
+        "before_snapshot": 385,
+        "event_index": 1039,
+        "events": "/tmp/inline-forms/pilot-root/events.jsonl",
+        "settled_after_snapshot": 386
+      },
+      "task_id": "exploration:pilot-root",
+      "validated": true,
+      "value_matches": false
+    },
+    {
+      "action": "fill",
+      "actual_target": {
+        "checked": null,
+        "classes": "TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci",
+        "controls": null,
+        "field_selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+        "form_id": "form-4",
+        "href": null,
+        "name": "Enter list name...",
+        "role": null,
+        "tag": "textarea",
+        "type": "textarea",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": false,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Enter list name...",
+        "parameter": "field_0"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "key": "",
+      "locator": "textarea[name=\"name\"]",
+      "page_after": "165738b01272c356",
+      "page_before": "165738b01272c356",
+      "page_url_after": "http://localhost:3330/boards/1923838053932074011",
+      "page_url_before": "http://localhost:3330/boards/1923838053932074011",
+      "parameters": {
+        "value": "{{field_0}}"
+      },
+      "sensitive": false,
+      "sequence": 2,
+      "source_goal": "isp_fill",
+      "source_reference": {
+        "after_snapshot": 393,
+        "before_snapshot": 392,
+        "event_index": 1046,
+        "events": "/tmp/inline-forms/pilot-root/events.jsonl",
+        "settled_after_snapshot": 393
+      },
+      "task_id": "exploration:pilot-root",
+      "validated": true,
+      "value_matches": true
+    },
+    {
+      "action": "click",
+      "actual_target": {
+        "checked": null,
+        "classes": "Button_button__MyUo6 Button_submit__6X4EX",
+        "controls": null,
+        "field_selector": null,
+        "form_id": "form-4",
+        "href": null,
+        "name": "Add list",
+        "role": null,
+        "tag": "button",
+        "type": "submit",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": true,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Cancel",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add list",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter list name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "textarea[name=\"name\"][class=\"TextArea_textarea__p4tNX global_scrollableY__X98fs TextArea_default__CUIci\"]",
+            "sensitive": false,
+            "tag": "textarea",
+            "type": "textarea",
+            "valid": true
+          }
+        ],
+        "input_reset": false,
+        "open": true,
+        "root_role": "",
+        "root_tag": "form",
+        "shape": [
+          "textarea",
+          "div",
+          "button",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "submit",
+        "label": "Add list"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": null,
+      "key": "",
+      "locator": "JSHandle@<button type=\"submit\" title=\"Add list\" class=\"Button_button__MyUo6 Button_submit__6X4EX\">Add list</button>",
+      "page_after": "165738b01272c356",
+      "page_before": "165738b01272c356",
+      "page_url_after": "http://localhost:3330/boards/1923838053932074011",
+      "page_url_before": "http://localhost:3330/boards/1923838053932074011",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 3,
+      "source_goal": "isp_fill",
+      "source_reference": {
+        "after_snapshot": 396,
+        "before_snapshot": 395,
+        "event_index": 1052,
+        "events": "/tmp/inline-forms/pilot-root/events.jsonl",
+        "settled_after_snapshot": 403
+      },
+      "task_id": "exploration:pilot-root",
+      "validated": true,
+      "value_matches": false
+    }
+  ],
+  "completion": {
+    "context_url": "http://localhost:3330/boards/1923838053932074011",
+    "form_state": "open-reset"
+  },
+  "component_type": "multi-step-form",
+  "id": "5999d5e84dc5401ea2a5b58bd038c24e",
+  "independent_evidence": {
+    "matches": [
+      {
+        "acknowledgement": {
+          "ack": "10",
+          "connection": 17,
+          "kind": "socket_ack",
+          "response": [
+            {
+              "body": {
+                "item": {
+                  "boardId": "1923838053932074011",
+                  "createdAt": "2026-12-06T04:22:51.000Z",
+                  "id": "1923838084508550173",
+                  "isCollapsed": false,
+                  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "position": 65535,
+                  "updatedAt": null
+                }
+              },
+              "headers": {
+                "X-Exit": "success"
+              },
+              "statusCode": 200
+            }
+          ],
+          "seconds": 99.14371793700002
+        },
+        "api_readbacks": [
+          {
+            "ack": "10",
+            "connection": 17,
+            "item": {
+              "boardId": "1923838053932074011",
+              "createdAt": "2026-12-06T04:22:51.000Z",
+              "id": "1923838084508550173",
+              "isCollapsed": false,
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "position": 65535,
+              "updatedAt": null
+            },
+            "resource_id": "1923838084508550173",
+            "route": "/api/boards/1923838053932074011"
+          }
+        ],
+        "request": {
+          "ack": "10",
+          "connection": 17,
+          "data": {
+            "isCollapsed": false,
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "position": 65535
+          },
+          "kind": "socket_request",
+          "operation": "post",
+          "route": "/api/boards/1923838053932074011/lists",
+          "seconds": 99.13458417600009
+        },
+        "sql_row": {
+          "board_id": 1923838053932074011,
+          "created_at": "2026-12-06T04:22:51",
+          "id": 1923838084508550173,
+          "is_collapsed": false,
+          "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "position": 65535,
+          "updated_at": null
+        },
+        "sql_source": "/tmp/inline-forms/pilot-root/final-full-state.json"
+      }
+    ],
+    "status": "verified"
+  },
+  "persistence": "verified",
+  "semantic_operation": "owned-form-submit",
+  "source": "observed-browser-actions"
+}

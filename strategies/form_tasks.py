@@ -48,6 +48,9 @@ def execute_pending_form_goal(ctx):
     elif spec['readback_kind']=='board-creation':
         from core.form_persistence import BoardCreationPersistence
         readback=BoardCreationPersistence(driver,spec['start_url'],spec['data'])
+    elif spec['readback_kind']=='list-creation':
+        from core.form_persistence import ListCreationPersistence
+        readback=ListCreationPersistence(driver,spec['start_url'],spec['data'])
     else:
         raise ValueError('Unsupported application readback adapter')
     group=os.environ.get('FORM_EXPERIMENT_GROUP','D')
