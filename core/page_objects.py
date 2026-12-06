@@ -1,7 +1,7 @@
 """Opt-in evidence-backed Page Objects; type-and-commit and scoped calendar operations.
 
 No browser, planner, resource pool or coverage implementation is replaced. Raw
-input values exist only in transient memory, never in serialized evidence.
+input values stay transient unless synthetic-fixture capture is explicitly enabled.
 """
 from __future__ import annotations
 
@@ -100,7 +100,8 @@ class TraceRecorder:
                after: dict | None, page_before: str, page_after: str, success: bool,
                validated: bool, parameterized: bool, sensitive: bool, resource_refs: list[str], key: str = "",
                commit_events: bool = True, component_id: str = "",
-               binding: dict | None = None, parameters: dict | None = None, api_evidence: list | None = None, application_failure: bool = False) -> dict:
+               binding: dict | None = None, parameters: dict | None = None, api_evidence: list | None = None, application_failure: bool = False,
+               actual_target: dict | None = None, input_value: str | None = None, target_owned: bool | None = None) -> dict:
         self.sequence += 1
         def state(probe):
             return {k: v for k, v in (probe or {}).items() if k not in {"component_id", "sensitive"}}
@@ -125,6 +126,10 @@ class TraceRecorder:
             record["target"] = binding["kind"]
         if parameters is not None and not sensitive:
             record["parameters"] = parameters
+        if not sensitive:
+            if actual_target is not None:record['actual_target']=actual_target
+            if target_owned is not None:record['target_owned']=target_owned
+            if input_value is not None and os.environ.get('PO_CAPTURE_SYNTHETIC_VALUES')=='1':record['input_value']=input_value
         if action == "press":
             record["key"] = key if key in {"Enter", "ControlOrMeta+A", "Backspace"} else "unsupported"
         if action == "fill":
@@ -137,6 +142,12 @@ class TraceRecorder:
 
 class TraceAnalyzer:
     """Recognize evidenced contiguous component operations; dispatch calendars separately."""
+    @staticmethod
+    def analyze_observations(observations, verify):
+        """Segment actual owned-form browser observations with an external oracle."""
+        from core.form_objects import FormObservationAnalyzer
+        return FormObservationAnalyzer.traces(observations, verify)
+
     @staticmethod
     def qualifies(trace: dict) -> bool:
         if trace.get("component_type") == "date-picker":

@@ -1,0 +1,360 @@
+{
+  "accepted": true,
+  "actions": [
+    {
+      "action": "click",
+      "actual_target": {
+        "checked": null,
+        "controls": null,
+        "field_selector": null,
+        "form_id": null,
+        "href": null,
+        "name": "Add Project",
+        "role": null,
+        "tag": "button",
+        "type": "button",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Add Project",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-1",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter project name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "input",
+          "div",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "binding": {
+        "kind": "open",
+        "label": "Add Project"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "input_value": null,
+      "locator": "div > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > button",
+      "page_after": "d15e64d3599ca2f8",
+      "page_before": "d15e64d3599ca2f8",
+      "page_url_after": "http://localhost:3320/",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 1,
+      "source_goal": "workflow_widget_continuation",
+      "source_reference": {
+        "after_snapshot": 69,
+        "before_snapshot": 68,
+        "event_index": 299,
+        "events": "docs/experiments/trace_to_po/raw/source-final/events.jsonl",
+        "settled_after_snapshot": 69
+      },
+      "task_id": "exploration:source-final",
+      "validated": true,
+      "value_matches": false
+    },
+    {
+      "action": "fill",
+      "actual_target": {
+        "checked": false,
+        "controls": null,
+        "field_selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+        "form_id": "form-1",
+        "href": null,
+        "name": "Enter project name...",
+        "role": null,
+        "tag": "input",
+        "type": "text",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Add Project",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-1",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter project name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "input",
+          "div",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Add Project",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-1",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter project name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "input",
+          "div",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Enter project name...",
+        "parameter": "field_0"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "input_value": "Agent Tester",
+      "locator": "input[name=\"name\"]",
+      "page_after": "d15e64d3599ca2f8",
+      "page_before": "d15e64d3599ca2f8",
+      "page_url_after": "http://localhost:3320/",
+      "parameters": {
+        "value": "{{field_0}}"
+      },
+      "sensitive": false,
+      "sequence": 2,
+      "source_goal": "isp_fill",
+      "source_reference": {
+        "after_snapshot": 76,
+        "before_snapshot": 75,
+        "event_index": 307,
+        "events": "docs/experiments/trace_to_po/raw/source-final/events.jsonl",
+        "settled_after_snapshot": 76
+      },
+      "task_id": "exploration:source-final",
+      "validated": true,
+      "value_matches": true
+    },
+    {
+      "action": "click",
+      "actual_target": {
+        "checked": null,
+        "controls": null,
+        "field_selector": null,
+        "form_id": "form-1",
+        "href": null,
+        "name": "Add Project",
+        "role": null,
+        "tag": "button",
+        "type": "submit",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Add Project",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-1",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter project name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "input",
+          "div",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "submit",
+        "label": "Add Project"
+      },
+      "component_id": "form-1",
+      "execution_success": true,
+      "input_value": null,
+      "locator": "JSHandle@<button type=\"submit\" title=\"Add Project\" class=\"Button_button__MyUo6 Button_submit__6X4EX\">Add Project</button>",
+      "page_after": "80a9c7286a208c48",
+      "page_before": "d15e64d3599ca2f8",
+      "page_url_after": "http://localhost:3320/projects/1923462877222536216",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 3,
+      "source_goal": "isp_fill",
+      "source_reference": {
+        "after_snapshot": 79,
+        "before_snapshot": 78,
+        "event_index": 313,
+        "events": "docs/experiments/trace_to_po/raw/source-final/events.jsonl",
+        "settled_after_snapshot": 80
+      },
+      "task_id": "exploration:source-final",
+      "validated": true,
+      "value_matches": false
+    }
+  ],
+  "completion": {
+    "destination_template": "/projects/{{resource_id}}"
+  },
+  "component_type": "multi-step-form",
+  "id": "e8ddbeef66b74e39b3276534f67bff05",
+  "independent_evidence": {
+    "completion": {
+      "destination_template": "/projects/{{resource_id}}"
+    },
+    "matches": [
+      {
+        "acknowledgement": {
+          "ack": "6",
+          "kind": "socket_ack",
+          "response": [
+            {
+              "body": {
+                "included": {
+                  "projectManagers": [
+                    {
+                      "createdAt": "2026-12-05T15:57:23.000Z",
+                      "id": "1923462877239313433",
+                      "projectId": "1923462877222536216",
+                      "updatedAt": null,
+                      "userId": "1923422246840304641"
+                    }
+                  ]
+                },
+                "item": {
+                  "background": null,
+                  "backgroundImage": null,
+                  "createdAt": "2026-12-05T15:57:23.000Z",
+                  "id": "1923462877222536216",
+                  "name": "Agent Tester",
+                  "updatedAt": null
+                }
+              },
+              "headers": {
+                "X-Exit": "success"
+              },
+              "statusCode": 200
+            }
+          ],
+          "seconds": 16.758859372996085
+        },
+        "request": {
+          "ack": "6",
+          "data": {
+            "name": "Agent Tester"
+          },
+          "kind": "socket_request",
+          "operation": "post",
+          "route": "/api/projects",
+          "seconds": 16.742075438996835
+        },
+        "sql_row": {
+          "background": null,
+          "background_image": null,
+          "created_at": "2026-12-05T15:57:23",
+          "id": 1923462877222536216,
+          "name": "Agent Tester",
+          "updated_at": null
+        },
+        "sql_source": "docs/experiments/trace_to_po/raw/source-final/final-full-state.json"
+      }
+    ],
+    "status": "verified"
+  },
+  "navigation_verified": true,
+  "persistence": "verified",
+  "semantic_operation": "owned-form-submit",
+  "source": "observed-browser-actions"
+}

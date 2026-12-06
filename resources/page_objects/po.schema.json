@@ -469,7 +469,7 @@
       }
     },
     {
-      "title": "Trace-derived owned multi-input form",
+      "title": "Trace-derived owned form",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -543,7 +543,7 @@
             },
             "fields": {
               "type": "array",
-              "minItems": 2,
+              "minItems": 1,
               "items": {
                 "type": "object",
                 "required": [
@@ -565,12 +565,26 @@
                   "disabled"
                 ]
               }
+            },
+            "auxiliary_fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "type",
+                  "sensitive",
+                  "value",
+                  "expanded",
+                  "popup"
+                ]
+              }
             }
           }
         },
         "parameters": {
           "type": "array",
-          "minItems": 2,
+          "minItems": 1,
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -579,14 +593,14 @@
         },
         "locators": {
           "type": "object",
-          "minProperties": 2,
+          "minProperties": 1,
           "additionalProperties": {
             "type": "string"
           }
         },
         "steps": {
           "type": "array",
-          "minItems": 4,
+          "minItems": 3,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -626,7 +640,8 @@
               "key": {
                 "enum": [
                   "ControlOrMeta+A",
-                  "Backspace"
+                  "Backspace",
+                  "Enter"
                 ]
               }
             }
@@ -642,12 +657,53 @@
           ]
         },
         "postconditions": {
-          "const": [
-            "ordered-inputs-validated",
-            "form-closed",
-            "same-page",
-            "application-readback-verified"
+          "enum": [
+            [
+              "ordered-inputs-validated",
+              "form-closed",
+              "same-page",
+              "application-readback-verified"
+            ],
+            [
+              "ordered-inputs-validated",
+              "form-closed",
+              "observed-navigation-verified",
+              "application-readback-verified"
+            ]
           ]
+        },
+        "completion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "destination_template"
+          ],
+          "properties": {
+            "destination_template": {
+              "type": "string",
+              "pattern": "^/.*\\{\\{resource_id\\}\\}.*$"
+            }
+          }
+        },
+        "opener_features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tag",
+            "type",
+            "classes"
+          ],
+          "properties": {
+            "tag": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "classes": {
+              "type": "string"
+            }
+          }
         }
       }
     }

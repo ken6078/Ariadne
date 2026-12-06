@@ -16,8 +16,8 @@ from core.form_persistence import TimerPersistence
 PREFIX='form-task:'
 
 
-def submit_form_goal(runtime,*,goal,start_url,opener,data,submit_label='Save'):
-    spec=dict(start_url=start_url,opener=opener,data=data,submit_label=submit_label)
+def submit_form_goal(runtime,*,goal,start_url,opener,data,submit_label='Save',readback_kind='timer'):
+    spec=dict(start_url=start_url,opener=opener,data=data,submit_label=submit_label,readback_kind=readback_kind)
     key='FORM_GOAL:'+goal
     runtime.orchestrator.resource_pool.add(Resource(type=key,value=spec))
     node=PlanningNode(goal=goal,pre_conditions=[key],motivation=PREFIX+json.dumps(spec),post_conditions=['FORM_SUBMITTED'])
@@ -40,7 +40,16 @@ def execute_pending_form_goal(ctx):
     spec=resources[0].value;runtime.planning_tree.update_node_status(node.goal,PlanningStatus.ACTIVE)
     started=time.perf_counter();completed=False;error=None;provenance={'field_memory_hits':0,'step_reuse_hits':0,'fallback':False}
     po=driver.page_objects;form=po.form
-    readback=TimerPersistence(driver,spec['start_url'].rstrip('/').split('/')[-1],spec['data'])
+    if spec.get('readback_kind','timer')=='timer':
+        readback=TimerPersistence(driver,spec['start_url'].rstrip('/').split('/')[-1],spec['data'])
+    elif spec['readback_kind']=='project-creation':
+        from core.form_persistence import ProjectCreationPersistence
+        readback=ProjectCreationPersistence(driver,spec['start_url'],spec['data'])
+    elif spec['readback_kind']=='board-creation':
+        from core.form_persistence import BoardCreationPersistence
+        readback=BoardCreationPersistence(driver,spec['start_url'],spec['data'])
+    else:
+        raise ValueError('Unsupported application readback adapter')
     group=os.environ.get('FORM_EXPERIMENT_GROUP','D')
     boundary=getattr(ctx,'_form_primary_boundary',None)
     warm='Beta' in node.goal

@@ -39,6 +39,11 @@ def main():
  coverage=request(env.coverage+'/object')
  with gzip.open(out/'server-coverage.json.gz','wt') as f:json.dump(coverage,f)
  write(out/'coverage-summary.json',coverage_summary(coverage))
- write(out/'phase.json',dict(exit_code=code,seconds=time.monotonic()-started,path=a.path,anonymous=a.anonymous,role=a.role,experimental_po=a.po))
+ # Learning is a post-run stage: strategies and the action loop are unchanged.
+ learning=None
+ if a.po:
+  from experiments.trace_to_po.analyze import learn_phase
+  learning=learn_phase(out,env,settings.get('PO_EVAL_AUTH_TOKEN'))
+ write(out/'phase.json',dict(exit_code=code,seconds=time.monotonic()-started,path=a.path,anonymous=a.anonymous,role=a.role,experimental_po=a.po,learning=learning))
  print(a.phase,code,flush=True)
 if __name__=='__main__':main()

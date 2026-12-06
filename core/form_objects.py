@@ -6,6 +6,7 @@ visible form in a dialog. Only explicitly labelled text inputs are supported.
 from __future__ import annotations
 import hashlib
 import json
+from urllib.parse import urlsplit
 import uuid
 from core.po_context import (Compatibility, Match, SemanticMismatch, context_key,
                              classify_failure, Failure, NetworkEvidence)
@@ -25,19 +26,26 @@ PROBE = r"""() => {
  if(forms.length!==1)return {open:false,ambiguous:forms.length>1,fields:[],buttons:[]};
  const f=forms[0], dialog=f.closest('[role="dialog"]');
  const label=e=>e.getAttribute('aria-label') || (e.labels?.length===1?e.labels[0].textContent.trim():'') ||
-   (e.closest('label')?.textContent.trim()) || e.previousElementSibling?.textContent.trim() || e.name || '';
+   (e.closest('label')?.textContent.trim()) || e.getAttribute('placeholder') || e.previousElementSibling?.textContent.trim() || e.name || '';
  const selector=e=>e.name?e.tagName.toLowerCase()+'[name='+JSON.stringify(e.name)+'][class='+JSON.stringify(e.className)+']':
    e.id?'[id='+JSON.stringify(e.id)+']':e.getAttribute('aria-label')?'[aria-label='+JSON.stringify(e.getAttribute('aria-label'))+']':null;
- const fields=[...f.querySelectorAll('input,textarea,select')].filter(visible).map(e=>({
+ const auxiliary=e=>!!e.closest('[aria-haspopup]');
+ const describe=e=>({
    label:label(e),tag:e.tagName.toLowerCase(),type:e.type||'',role:e.getAttribute('role')||'',
    selector:selector(e),disabled:e.disabled,readonly:e.readOnly||false,required:e.required,
    min:e.min||'',max:e.max||'',pattern:e.pattern||'',valid:e.validity?.valid!==false,
    // Only metadata, never raw field values, is serialized.
-   sensitive:/password|secret|token|email|phone|address|username|credential/i.test([e.type,e.name,e.autocomplete,label(e)].join(' '))}));
+   sensitive:/password|secret|token|email|phone|address|username|credential/i.test([e.type,e.name,e.autocomplete,label(e)].join(' '))});
+ const inputs=[...f.querySelectorAll('input,textarea,select')].filter(visible);
+ const fields=inputs.filter(e=>!auxiliary(e)).map(describe);
+ const auxiliary_fields=inputs.filter(auxiliary).map(e=>({...describe(e),value:e.value ? '[nonempty]' : '',
+   expanded:e.closest('[aria-haspopup]').getAttribute('aria-expanded'),
+   popup:e.closest('[aria-haspopup]').getAttribute('aria-haspopup')}));
  const buttons=[...f.querySelectorAll('button')].filter(visible).map(e=>({label:e.getAttribute('aria-label')||e.title||e.textContent.trim(),type:e.type,disabled:e.disabled}));
  return {open:true,ambiguous:false,fields,buttons,root_tag:f.tagName.toLowerCase(),root_role:dialog.getAttribute('role'),
    component_id:(f.__poFormId ||= 'form-'+(window.__poFormSeq=(window.__poFormSeq||0)+1)),
    shape:[...f.querySelectorAll('*')].map(e=>e.tagName.toLowerCase()),
+   ...(auxiliary_fields.length?{auxiliary_fields}:{}),
    errors:[...f.querySelectorAll('[aria-invalid="true"],[role="alert"]')].some(visible)};
 }"""
 
@@ -54,7 +62,7 @@ def root(page):
 
 def field(page, label):
     f=root(page)
-    candidates=f.locator('input:visible,textarea:visible,select:visible')
+    candidates=f.locator('input:visible,textarea:visible,select:visible').locator('xpath=self::*[not(ancestor::*[@aria-haspopup])]')
     found=[]
     for i, item in enumerate(probe(page)['fields']):
         if item['label']==label:
@@ -64,7 +72,7 @@ def field(page, label):
     return found[0]
 
 
-def button(page, label, opened=True):
+def button(page, label, opened=True, features=None):
     scope=root(page) if opened else page
     matches=[]
     candidates=scope.locator('button:visible')
@@ -72,6 +80,9 @@ def button(page, label, opened=True):
         e=candidates.nth(i)
         name=e.get_attribute('aria-label') or e.get_attribute('title') or e.inner_text().strip()
         if name==label:
+            if features:
+                actual=e.evaluate('e=>({tag:e.tagName.toLowerCase(),type:e.type||"",classes:typeof e.className==="string"?e.className:""})')
+                if actual!=features:continue
             matches.append(e)
     if len(matches)!=1:
         raise ValueError('Missing or ambiguous button: '+label)
@@ -79,13 +90,13 @@ def button(page, label, opened=True):
 
 
 def contract(state):
-    return {k:state[k] for k in ('root_tag','root_role','shape','fields','buttons')}
+    return {k:state[k] for k in ('root_tag','root_role','shape','fields','buttons','auxiliary_fields') if k in state}
 
 
 def semantic_contract(c):
     return dict(root_tag=c['root_tag'],root_role=c['root_role'],
         fields=[{k:v for k,v in f.items() if k not in {'selector','valid'}} for f in c['fields']],
-        buttons=c['buttons'])
+        buttons=c['buttons'],auxiliary_fields=c.get('auxiliary_fields',[]))
 
 
 def compare_form(recorded, live, strict=False):
@@ -106,6 +117,13 @@ def compare_form(recorded, live, strict=False):
         return Match(Compatibility.INCOMPATIBLE, {'reason':'changed-interactive-structure'})
     return Match(Compatibility.COMPATIBLE if recorded==new else Compatibility.ADAPTABLE,
                  {'equal-field-contract':True,'unique-form':True,'postconditions-required':True})
+
+
+def is_submission(action):
+    return action.get('binding',{}).get('kind')=='submit' or (
+        action.get('action')=='press' and action.get('key')=='Enter' and
+        action.get('binding',{}).get('kind')=='field' and
+        action.get('before',{}).get('open') and not action.get('after',{}).get('open'))
 
 
 class FormAnalyzer:
@@ -134,21 +152,31 @@ class FormAnalyzer:
     def qualifies(trace):
         actions=trace.get('actions',[])
         windows=FormAnalyzer.segment(actions)
-        if len(windows)!=1 or windows[0]!=actions or len(actions)<4:
+        if len(windows)!=1 or windows[0]!=actions or len(actions)<3:
             return False
         if trace.get('persistence')!='verified':
             return False
-        if not all(a.get('execution_success') and a.get('validated') and not a.get('sensitive')
-                   and a['page_before']==a['page_after']==actions[0]['page_before'] for a in actions):
+        if not all(a.get('execution_success') and a.get('validated') and not a.get('sensitive') and not a.get('application_failure')
+                   and a['page_before']==actions[0]['page_before']
+                   and (a['page_after']==a['page_before'] or (a is actions[-1] and trace.get('completion',{}).get('destination_template') and trace.get('navigation_verified'))) for a in actions):
             return False
         identities={a.get('component_id') for a in actions}
-        if len(identities)!=1:
+        if len(identities)!=1 or not next(iter(identities), None):
             return False
         fills=[a for a in actions if a['action']=='fill']
         names=[a['binding']['label'] for a in fills]
         inventory=[f['label'] for f in actions[0]['after']['fields']]
-        if len(names)<2 or len(names)!=len(set(names)) or set(names)!=set(inventory):
+        if len(names)<1 or len(names)!=len(set(names)) or set(names)!=set(inventory):
             return False
+        def inventory_contract(state):
+            return [{k:v for k,v in f.items() if k not in {'valid','disabled'}} for f in state.get('fields',[])]
+        expected_inventory=inventory_contract(actions[0]['after'])
+        auxiliary=actions[0]['after'].get('auxiliary_fields',[])
+        if any(f.get('sensitive') or f.get('expanded')!='false' or f.get('value') for f in auxiliary):return False
+        for action in actions[1:]:
+            for state in (action.get('before',{}),action.get('after',{})):
+                if state.get('open') and (state.get('auxiliary_fields',[])!=auxiliary or inventory_contract(state)!=expected_inventory):
+                    return False
         if any(not f['label'] or f['sensitive'] or f['tag'] not in {'input','textarea'} for f in actions[0]['after']['fields']):
             return False
         for a in actions:
@@ -160,7 +188,7 @@ class FormAnalyzer:
                     return False
             elif a['action']!='click' or b.get('kind') not in {'open','control','submit'}:
                 return False
-        if actions[-1]['binding']['kind']!='submit':
+        if not is_submission(actions[-1]):
             return False
         return all(a['parameters']=={'value':'{{'+a['binding']['parameter']+'}}'} for a in fills)
 
@@ -178,11 +206,17 @@ class FormGenerator:
             if a['action']=='press':step['key']=a['key']
             steps.append(step)
         c=contract(actions[0]['after'])
-        identity=json.dumps([c,steps],sort_keys=True)
+        identity=json.dumps([c,steps,trace.get('completion')]+([{k:actions[0]['actual_target'][k] for k in ('tag','type','classes')}] if 'classes' in actions[0].get('actual_target',{}) else []),sort_keys=True)
         po=dict(id=hashlib.sha256(identity.encode()).hexdigest()[:16],name='ObservedForm',
-            component_type='multi-step-form',tags=['form','multi-input'],description='Submit an observed owned form with ordered dynamic fields.',
+            component_type='multi-step-form',tags=['form','multi-input'],description='Open '+actions[0]['binding']['label']+', fill '+', '.join(a['binding']['label'] for a in actions if a['action']=='fill')+', then submit '+actions[-1]['binding']['label']+' and verify application readback.',
             features=c,parameters=parameters,locators={a['binding']['parameter']:a['locator'] for a in actions if a['action']=='fill'},
             steps=steps,preconditions=PRE,postconditions=POST,source_trace_id=trace['id'],confidence=.95)
+        meta=actions[0].get('actual_target',{})
+        if 'classes' in meta:
+            po['opener_features']={k:meta[k] for k in ('tag','type','classes')}
+        if trace.get('completion'):
+            po['completion']=trace['completion']
+            po['postconditions']=[p if p!='same-page' else 'observed-navigation-verified' for p in POST]
         from core.page_objects import validate_po
         validate_po(po)
         return po
@@ -197,10 +231,11 @@ class FormRuntime:
         before=probe(page);page_before=rt.page_id();sel=command.params.get('selector','')
         if before.get('open') and ctx.get('owner') and before['component_id']!=ctx['owner']:
             raise SemanticMismatch('Form owner changed during operation')
-        target=page.locator(sel);meta=target.evaluate('e=>({tag:e.tagName.toLowerCase(),label:e.getAttribute("aria-label")||e.title||e.textContent.trim()})')
+        target=page.locator(sel);meta=target.evaluate('e=>({tag:e.tagName.toLowerCase(),label:e.getAttribute("aria-label")||e.title||e.textContent.trim(),type:e.type||"" ,classes:typeof e.className==="string"?e.className:""})')
+        target_owned=bool(before.get('open') and target.evaluate('(e,f)=>e.closest("form")===f',root(page).element_handle()))
         binding=dict(kind='unsupported',label=meta['label'])
         value=str(command.params.get('value',''))
-        if command.action_name in {'fill','press'}:
+        if command.action_name in {'fill','press'} and target_owned:
             for f in before['fields']:
                 if target.evaluate('(e,t)=>e===t',field(page,f['label']).element_handle()):
                     # Parameter names derive from trace-observed field order/labels, never task keys.
@@ -208,27 +243,28 @@ class FormRuntime:
                     binding=dict(kind='field',label=f['label'],parameter='field_'+str(index));break
         elif command.action_name=='click':
             binding['kind']='control' if before.get('open') else 'open'
-        if any(f.get('sensitive') for f in before['fields']):
+        if any(f.get('sensitive') for f in before['fields']+before.get('auxiliary_fields',[])):
             raise SemanticMismatch('Sensitive form is outside the supported contract')
         result=execute(command)
         after=probe(page);extra=getattr(result,'extra',{}) or {}
         if after.get('open') and not ctx.get('owner'):ctx['owner']=after['component_id']
-        valid=bool(result.success and page_before==rt.page_id() and not extra.get('has_api_failure') and not after.get('ambiguous') and not after.get('errors')
+        valid=bool(result.success and (page_before==rt.page_id() or (before.get('open') and not after.get('open') and target_owned and (meta.get('type')=='submit' or (command.action_name=='press' and command.params.get('key')=='Enter' and binding['kind']=='field')) and urlsplit(ctx['start_url']).netloc==urlsplit(page.url).netloc)) and not extra.get('has_api_failure') and not after.get('ambiguous') and not after.get('errors')
             and (not (before.get('open') and after.get('open')) or before['component_id']==after['component_id']))
         if command.action_name=='fill':
             valid=bool(valid and binding['kind']=='field' and not next(f for f in before['fields'] if f['label']==binding['label'])['disabled']
                 and target.input_value()==value and target.evaluate('e=>e.validity.valid'))
         elif command.action_name=='press':
-            valid=bool(valid and binding['kind']=='field' and command.params.get('key') in {'ControlOrMeta+A','Backspace'})
+            valid=bool(valid and binding['kind']=='field' and (command.params.get('key') in {'ControlOrMeta+A','Backspace'} or (command.params.get('key')=='Enter' and before.get('open') and not after.get('open'))))
         elif before.get('open') and not after.get('open'):
             binding['kind']='submit'
+            valid=bool(valid and target_owned and meta.get('type')=='submit')
         elif not before.get('open') and after.get('open'):
             binding['kind']='open'
         elif before.get('open') and after.get('open'):
             valid=bool(valid and any(f['disabled'] for f in before['fields']) and all(not f['disabled'] for f in after['fields']))
         else:
             valid=False
-        sensitive=any(f.get('sensitive') for f in before['fields']+after['fields'])
+        sensitive=any(f.get('sensitive') for f in before['fields']+after['fields']+before.get('auxiliary_fields',[])+after.get('auxiliary_fields',[]))
         # Source selectors are only metadata. Values are always placeholders.
         locator=sel
         if binding['kind']=='field':
@@ -240,13 +276,14 @@ class FormRuntime:
             key=command.params.get('key',''),
             component_id=(before if before.get('open') else after).get('component_id',''),
             api_evidence=[dict(method=getattr(r,'method',''),status=getattr(r,'status',0),failed=getattr(r,'failed',False)) for r in extra.get('api_requests',[])],
-            application_failure=bool(extra.get('has_api_failure')))
+            application_failure=bool(extra.get('has_api_failure')),
+            actual_target=meta,target_owned=target_owned,input_value=value if command.action_name=='fill' else None)
         ctx['actions'].append(record)
         return result
 
-    def operation(self,task,callback,readback,replay=False):
+    def operation(self,task,callback,readback,replay=False,completion=None):
         rt=self.runtime
-        self.context={'actions':[]};self.last_trace=None
+        self.context={'actions':[],'start_url':rt.driver.page.url};self.last_trace=None
         trace=dict(id=uuid.uuid4().hex,component_type='multi-step-form',actions=self.context['actions'],replay=replay)
         try:
             with NetworkEvidence(rt.driver.page) as network:
@@ -257,6 +294,16 @@ class FormRuntime:
             self.context=None
             try:trace['persistence']=readback()
             except Exception:trace['persistence']='uncertain'
+            trace['independent_evidence']=getattr(readback,'evidence',[])
+            if completion:
+                trace['completion']=completion
+                resource_id=getattr(readback,'resource_id',None)
+                expected=completion['destination_template'].replace('{{resource_id}}',str(resource_id))
+                if resource_id:
+                    try:rt.driver.page.wait_for_url(lambda u: urlsplit(u).path==expected,timeout=3000)
+                    except Exception:pass
+                trace['navigation_verified']=bool(resource_id and urlsplit(rt.driver.page.url).path==expected)
+                if not trace['navigation_verified']:trace['persistence']='uncertain'
             trace['accepted']=FormAnalyzer.qualifies(trace)
             rt.recorder.save(trace);self.last_trace=trace
         return trace
@@ -304,19 +351,19 @@ class FormRuntime:
                         if step['action']=='fill':self.dispatch(task,'fill',target,str(data[step['label']]))
                         else:self.dispatch(task,'press',target,key=step['key'])
                     else:
-                        self.dispatch(task,step['action'],button(page,step['label'],state.get('open',False)))
-            try:trace=self.operation(task,replay,readback,True)
+                        self.dispatch(task,step['action'],button(page,step['label'],state.get('open',False),candidate.get('opener_features') if i==0 else None))
+            try:trace=self.operation(task,replay,readback,True,candidate.get('completion'))
             except Exception as exc:error=exc;trace=self.last_trace or {}
             success=trace.get('accepted',False)
             reason='postconditions-passed' if success else classify_failure(trace.get('actions',[]),None if isinstance(error,FormValidationError) else error).value
-            if trace.get('persistence')=='uncertain' and trace.get('actions') and trace['actions'][-1]['binding']['kind']=='submit':
+            if trace.get('persistence')=='uncertain' and trace.get('actions') and is_submission(trace['actions'][-1]):
                 reason=Failure.UNCERTAIN.value
             self.last_outcome=dict(replayed=success,attempted=True,fallback=False,completed=success,
                 failure=None if success else reason,dynamic_rebound=rebound,matching=match.evidence if match else {},
                 trace_id=trace.get('id'),persistence=trace.get('persistence'))
             rt.repository.replay_result(candidate['id'],success,task,reason,context=scope,evidence=self.last_outcome)
             if boundary:boundary(success,self.last_outcome)
-            if success or reason==Failure.UNCERTAIN.value:
+            if success or (trace.get('persistence') in {'verified','uncertain'} and trace.get('actions') and is_submission(trace['actions'][-1])):
                 return success
         else:
             self.last_outcome=dict(replayed=False,attempted=False,fallback=False,completed=False,failure='no-generated-po')
@@ -337,3 +384,71 @@ class FormRuntime:
         except Exception as exc:
             self.last_outcome.update(completed=False,fallback_error=type(exc).__name__)
             return False
+
+
+class FormObservationAnalyzer:
+    """Normalize actual browser observations into existing form trace contracts.
+
+    This adapter consumes evidence, never chooses actions. Caller supplies an
+    independent operation oracle; browser API success and dialog closure alone
+    cannot qualify a trace. An unrelated action invalidates a pending window.
+    """
+    @staticmethod
+    def traces(observations, verify):
+        pending=[]; output=[]
+        for observation in observations:
+            a=dict(observation)
+            before=a.get('before') or {};after=a.get('after') or {}
+            if a.get('action') not in {'click','fill','press'}:
+                pending=[];continue
+            if not before.get('open') and after.get('open') and a['action']=='click':
+                pending=[]
+                if not (a.get('actual_target') or {}).get('name'):continue
+                a['binding']={'kind':'open','label':a['actual_target']['name']}
+                a['component_id']=after.get('component_id')
+            elif pending and before.get('open'):
+                owner=pending[0]['component_id']
+                target=a.get('actual_target') or {}
+                if before.get('component_id')!=owner or target.get('form_id')!=owner:
+                    pending=[];continue
+                a['component_id']=owner
+                if a['action']=='fill' or (a['action']=='press' and a.get('key')=='Enter' and not after.get('open')):
+                    fields=before.get('fields',[])
+                    matches=[(i,f) for i,f in enumerate(fields) if f['selector']==target.get('field_selector')]
+                    if len(matches)!=1:pending=[];continue
+                    i,f=matches[0]
+                    a['binding']=dict(kind='field',label=f['label'],parameter='field_'+str(i))
+                    if a['action']=='fill':a['parameters']={'value':'{{field_'+str(i)+'}}'}
+                elif a['action']=='click' and not after.get('open') and target.get('type')=='submit':
+                    a['binding']={'kind':'submit','label':target['name']}
+                else:
+                    pending=[];continue
+            else:
+                pending=[];continue
+            a.setdefault('parameters',{})
+            a['sensitive']=any(f.get('sensitive') for f in before.get('fields',[])+after.get('fields',[])+before.get('auxiliary_fields',[])+after.get('auxiliary_fields',[]))
+            a['validated']=bool(a.get('execution_success') and not a['sensitive'] and not before.get('errors') and not before.get('ambiguous') and not after.get('errors') and not after.get('ambiguous') and (not after.get('open') or after.get('component_id')==a['component_id']))
+            if a['action']=='fill':
+                after_fields=[item for item in after.get('fields',[]) if item['label']==f['label']]
+                a['validated']=bool(a['validated'] and a.get('value_matches') and len(after_fields)==1 and after_fields[0].get('valid') and not f.get('disabled') and not f.get('readonly'))
+            # Browser-level source goals are preserved; operation task continuity
+            # comes from an explicit enclosing exploration task, never label text.
+            if pending and a['task_id']!=pending[0]['task_id']:
+                pending=[];continue
+            a['sequence']=len(pending)+1
+            pending.append(a)
+            if is_submission(a):
+                trace=dict(id=uuid.uuid4().hex,component_type='multi-step-form',actions=pending,
+                           semantic_operation='owned-form-submit',source='observed-browser-actions')
+                try:
+                    evidence=verify(trace)
+                except Exception as exc:
+                    evidence={'status':'uncertain','error':type(exc).__name__}
+                trace['independent_evidence']=evidence
+                trace['persistence']=evidence.get('status','uncertain')
+                if evidence.get('completion'):
+                    trace['completion']=evidence['completion']
+                    trace['navigation_verified']=bool(evidence.get('status')=='verified')
+                trace['accepted']=FormAnalyzer.qualifies(trace)
+                output.append(trace);pending=[]
+        return output

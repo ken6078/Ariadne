@@ -17,3 +17,49 @@ class TimerPersistence:
         result='verified' if expected is not None and str(card.get('id'))==self.card_id and timer.get('total')==expected and timer.get('startedAt') is None else 'uncertain'
         self.evidence.append(dict(card_id=self.card_id,status=response.status,timer=timer,expected_total=expected,result=result))
         return result
+
+
+class ProjectCreationPersistence:
+    """Application API readback for a newly created project, excluding old IDs."""
+    evidence_key='matched_projects'
+
+    def __init__(self,driver,start_url,data):
+        self.driver=driver;self.data=data;self.evidence=[];self.resource_id=None
+        url=urlsplit(start_url);self.base=url.scheme+'://'+url.netloc
+        self.initial=self._read()
+        self.initial_ids={str(r['id']) for r in self.initial or []}
+
+    def _read(self):
+        page=self.driver.page
+        token=next((c['value'] for c in page.context.cookies([self.base]) if c['name']=='accessToken'),None)
+        if not token:return None
+        response=page.context.request.get(self.base+'/api/projects',headers={'Authorization':'Bearer '+token},timeout=5000)
+        return response.json().get('items') if response.ok else None
+
+    def __call__(self):
+        rows=self._read()
+        values=list(self.data.values())
+        found=[r for r in rows or [] if str(r['id']) not in self.initial_ids and len(values)==1 and r.get('name')==values[0]]
+        result='verified' if self.initial is not None and rows is not None and len(found)==1 else 'uncertain'
+        self.resource_id=str(found[0]['id']) if result=='verified' else None
+        self.evidence.append(dict(result=result,initial_ids=sorted(self.initial_ids),matched_resources=found,**{self.evidence_key:found}))
+        return result
+
+
+class BoardCreationPersistence(ProjectCreationPersistence):
+    """Read new boards through their expected parent's application API."""
+    evidence_key='matched_boards'
+
+    def __init__(self,driver,start_url,data):
+        self.parent_id=urlsplit(start_url).path.rstrip('/').split('/')[-1]
+        super().__init__(driver,start_url,data)
+
+    def _read(self):
+        page=self.driver.page
+        token=next((c['value'] for c in page.context.cookies([self.base]) if c['name']=='accessToken'),None)
+        if not token:return None
+        response=page.context.request.get(self.base+'/api/projects/'+self.parent_id,
+            headers={'Authorization':'Bearer '+token},timeout=5000)
+        if not response.ok:return None
+        return [r for r in response.json().get('included',{}).get('boards',[])
+                if str(r.get('projectId'))==self.parent_id]

@@ -1,0 +1,694 @@
+{
+  "accepted": true,
+  "actions": [
+    {
+      "action": "click",
+      "actual_target": {
+        "checked": null,
+        "classes": "Button_button__MyUo6 Button_noBackground__NBY9z Sidebar_footerButton__HlUvn",
+        "controls": null,
+        "field_selector": null,
+        "form_id": null,
+        "href": null,
+        "name": "Add Board",
+        "role": null,
+        "tag": "button",
+        "type": "button",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "auxiliary_fields": [
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "New0b61f6",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          },
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "Empty",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          }
+        ],
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Import",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add Board",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter board name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "input",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "svg",
+          "path",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "binding": {
+        "kind": "open",
+        "label": "Add Board"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": null,
+      "key": "",
+      "locator": "div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > button:nth-of-type(1)",
+      "page_after": "5da37c9cbdebfeb4",
+      "page_before": "5da37c9cbdebfeb4",
+      "page_url_after": "http://localhost:3330/projects/1923476404809237528",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 1,
+      "source_goal": "workflow_widget_continuation",
+      "source_reference": {
+        "after_snapshot": 113,
+        "before_snapshot": 112,
+        "event_index": 309,
+        "events": "/home/ken/Ariadne/docs/experiments/form_generalization/raw/source-2/events.jsonl",
+        "settled_after_snapshot": 113
+      },
+      "task_id": "exploration:source-2",
+      "validated": true,
+      "value_matches": false
+    },
+    {
+      "action": "fill",
+      "actual_target": {
+        "checked": false,
+        "classes": "Input_input__dm9cz Input_default__p+FaO",
+        "controls": null,
+        "field_selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+        "form_id": "form-4",
+        "href": null,
+        "name": "Enter board name...",
+        "role": null,
+        "tag": "input",
+        "type": "text",
+        "value": ""
+      },
+      "after": {
+        "ambiguous": false,
+        "auxiliary_fields": [
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "New0b61f6",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          },
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "Empty",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          }
+        ],
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Import",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add Board",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter board name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "input",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "svg",
+          "path",
+          "button"
+        ]
+      },
+      "before": {
+        "ambiguous": false,
+        "auxiliary_fields": [
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "New0b61f6",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          },
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "Empty",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          }
+        ],
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Import",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add Board",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter board name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "input",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "svg",
+          "path",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Enter board name...",
+        "parameter": "field_0"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": "Newe77f38",
+      "key": "",
+      "locator": "JSHandle@<input value=\"\" name=\"name\" placeholder=\"Enter board name...\" class=\"Input_input__dm9cz Input_default__p+FaO\"/>",
+      "page_after": "5da37c9cbdebfeb4",
+      "page_before": "5da37c9cbdebfeb4",
+      "page_url_after": "http://localhost:3330/projects/1923476404809237528",
+      "parameters": {
+        "value": "{{field_0}}"
+      },
+      "sensitive": false,
+      "sequence": 2,
+      "source_goal": "workflow_widget_continuation",
+      "source_reference": {
+        "after_snapshot": 115,
+        "before_snapshot": 114,
+        "event_index": 311,
+        "events": "/home/ken/Ariadne/docs/experiments/form_generalization/raw/source-2/events.jsonl",
+        "settled_after_snapshot": 115
+      },
+      "task_id": "exploration:source-2",
+      "validated": true,
+      "value_matches": true
+    },
+    {
+      "action": "press",
+      "actual_target": {
+        "checked": false,
+        "classes": "Input_input__dm9cz Input_default__p+FaO",
+        "controls": null,
+        "field_selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+        "form_id": "form-4",
+        "href": null,
+        "name": "Enter board name...",
+        "role": null,
+        "tag": "input",
+        "type": "text",
+        "value": "Newe77f38"
+      },
+      "after": {
+        "ambiguous": false,
+        "buttons": [],
+        "fields": [],
+        "open": false
+      },
+      "before": {
+        "ambiguous": false,
+        "auxiliary_fields": [
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "New0b61f6",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          },
+          {
+            "disabled": false,
+            "expanded": "false",
+            "label": "Empty",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "popup": "dialog",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": null,
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true,
+            "value": ""
+          }
+        ],
+        "buttons": [
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Open dropdown",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Import",
+            "type": "button"
+          },
+          {
+            "disabled": false,
+            "label": "Add Board",
+            "type": "submit"
+          }
+        ],
+        "component_id": "form-4",
+        "errors": false,
+        "fields": [
+          {
+            "disabled": false,
+            "label": "Enter board name...",
+            "max": "",
+            "min": "",
+            "pattern": "",
+            "readonly": false,
+            "required": false,
+            "role": "",
+            "selector": "input[name=\"name\"][class=\"Input_input__dm9cz Input_default__p+FaO\"]",
+            "sensitive": false,
+            "tag": "input",
+            "type": "text",
+            "valid": true
+          }
+        ],
+        "open": true,
+        "root_role": "dialog",
+        "root_tag": "form",
+        "shape": [
+          "div",
+          "input",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "div",
+          "div",
+          "div",
+          "input",
+          "button",
+          "svg",
+          "path",
+          "div",
+          "button",
+          "svg",
+          "path",
+          "button"
+        ]
+      },
+      "binding": {
+        "kind": "field",
+        "label": "Enter board name...",
+        "parameter": "field_0"
+      },
+      "component_id": "form-4",
+      "execution_success": true,
+      "input_value": null,
+      "key": "Enter",
+      "locator": "JSHandle@<input value=\"\" name=\"name\" placeholder=\"Enter board name...\" class=\"Input_input__dm9cz Input_default__p+FaO\"/>",
+      "page_after": "2ff05d3cf74e9925",
+      "page_before": "5da37c9cbdebfeb4",
+      "page_url_after": "http://localhost:3330/boards/1923476408332452891",
+      "parameters": {},
+      "sensitive": false,
+      "sequence": 3,
+      "source_goal": "workflow_widget_continuation",
+      "source_reference": {
+        "after_snapshot": 117,
+        "before_snapshot": 116,
+        "event_index": 317,
+        "events": "/home/ken/Ariadne/docs/experiments/form_generalization/raw/source-2/events.jsonl",
+        "settled_after_snapshot": 119
+      },
+      "task_id": "exploration:source-2",
+      "validated": true,
+      "value_matches": false
+    }
+  ],
+  "completion": {
+    "destination_template": "/boards/{{resource_id}}"
+  },
+  "component_type": "multi-step-form",
+  "id": "621f01f771a14805910292755be3eb05",
+  "independent_evidence": {
+    "completion": {
+      "destination_template": "/boards/{{resource_id}}"
+    },
+    "matches": [
+      {
+        "acknowledgement": {
+          "ack": "8",
+          "connection": 3,
+          "kind": "socket_ack",
+          "response": [
+            {
+              "body": {
+                "included": {
+                  "boardMemberships": [
+                    {
+                      "boardId": "1923476408332452891",
+                      "canComment": null,
+                      "createdAt": "2026-12-05T16:24:16.000Z",
+                      "id": "1923476408357618716",
+                      "migrate_added_project_managers": false,
+                      "role": "editor",
+                      "updatedAt": null,
+                      "userId": "1923422246840304641"
+                    }
+                  ]
+                },
+                "item": {
+                  "createdAt": "2026-12-05T16:24:16.000Z",
+                  "githubRepo": "",
+                  "id": "1923476408332452891",
+                  "isGithubConnected": false,
+                  "isImportedBoard": false,
+                  "name": "Newe77f38",
+                  "position": 65535,
+                  "projectId": "1923476404809237528",
+                  "updatedAt": null
+                }
+              },
+              "headers": {
+                "X-Exit": "success"
+              },
+              "statusCode": 200
+            }
+          ],
+          "seconds": 30.6763780830006
+        },
+        "api_readbacks": [
+          {
+            "ack": "8",
+            "connection": 3,
+            "item": {
+              "createdAt": "2026-12-05T16:24:16.000Z",
+              "githubRepo": "",
+              "id": "1923476408332452891",
+              "isGithubConnected": false,
+              "isImportedBoard": false,
+              "name": "Newe77f38",
+              "position": 65535,
+              "projectId": "1923476404809237528",
+              "updatedAt": null
+            },
+            "resource_id": "1923476408332452891",
+            "route": "/api/boards/1923476408332452891"
+          }
+        ],
+        "request": {
+          "ack": "8",
+          "connection": 3,
+          "data": {
+            "githubRepo": "",
+            "importNonExistingUsers": false,
+            "importProjectManagers": false,
+            "isGithubConnected": false,
+            "name": "Newe77f38",
+            "position": 65535
+          },
+          "kind": "socket_request",
+          "operation": "post",
+          "route": "/api/projects/1923476404809237528/boards",
+          "seconds": 30.65201378900383
+        },
+        "sql_row": {
+          "created_at": "2026-12-05T16:24:16",
+          "github_repo": "",
+          "id": 1923476408332452891,
+          "is_github_connected": false,
+          "is_imported_board": false,
+          "name": "Newe77f38",
+          "position": 65535,
+          "project_id": 1923476404809237528,
+          "updated_at": null
+        },
+        "sql_source": "/home/ken/Ariadne/docs/experiments/form_generalization/raw/source-2/final-full-state.json"
+      }
+    ],
+    "status": "verified"
+  },
+  "navigation_verified": true,
+  "persistence": "verified",
+  "semantic_operation": "owned-form-submit",
+  "source": "observed-browser-actions"
+}

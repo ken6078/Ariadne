@@ -32,13 +32,15 @@ def main():
     from agent_framework.core import ResourcePool
     import core.agent_logic as logic
     import main as agent
-    state={'driver':None,'snapshots':0,'seen':set()}
+    state={'driver':None,'snapshots':0,'seen':set(),'executor_goal':None}
     snapshots=(out/'snapshots.jsonl').open('w',buffering=1)
     def capture(reason):
         d=state['driver']
         if not d or not d._handles:return None
         try:
             data=d.page.evaluate(SNAPSHOT)
+            from core.form_objects import probe
+            data['po_form']=probe(d.page)
             data.update(id=state['snapshots'],reason=reason,seconds=time.perf_counter())
             state['snapshots']+=1
             snapshots.write(json.dumps(data)+'\n')
@@ -72,17 +74,19 @@ def main():
             page.context.tracing.start(screenshots=True,snapshots=True,sources=True)
             page.on('response',lambda r:event('http_response',method=r.request.method,url=r.url.split('?')[0],status=r.status))
             def websocket(ws):
+                state['socket_count']=state.get('socket_count',0)+1
+                connection=state['socket_count']
                 def sent(payload):
                     match=re.match(r'^42(\d*)(\[.*)$',payload) if isinstance(payload,str) else None
                     if match:
                         try:
-                            operation,request=json.loads(match[2]);event('socket_request',operation=operation,route=request.get('url'),data=request.get('data'),ack=match[1])
+                            operation,request=json.loads(match[2]);event('socket_request',connection=connection,operation=operation,route=request.get('url'),data=request.get('data'),ack=match[1])
                         except (ValueError,TypeError,AttributeError):pass
                 def received(payload):
                     match=re.match(r'^43(\d+)(\[.*)$',payload) if isinstance(payload,str) else None
                     if match:
                         try:
-                            values=json.loads(match[2]);event('socket_ack',ack=match[1],response=values)
+                            values=json.loads(match[2]);event('socket_ack',connection=connection,ack=match[1],response=values)
                         except ValueError:pass
                 ws.on('framesent',sent);ws.on('framereceived',received)
             page.on('websocket',websocket)
@@ -90,6 +94,7 @@ def main():
         return result
     wrap(PlaywrightDriver,'start',start)
     def execute(original,driver,command):
+        state['executor_goal']=command.goal_id
         before=capture('before_executor')
         try:
             result=original(driver,command)
@@ -111,13 +116,13 @@ def main():
                 element=None
                 try:
                     locator=obj.locator(a[0]).first if _cls=='Page' and a and _name not in ('goto','go_back','reload') else obj
-                    element=locator.evaluate("e=>({tag:e.tagName.toLowerCase(),role:e.getAttribute('role'),name:e.getAttribute('aria-label')||e.getAttribute('title')||e.querySelector('svg title')?.textContent||e.labels?.[0]?.innerText||e.getAttribute('placeholder')||e.innerText?.trim().slice(0,180)||e.getAttribute('name')||'',type:e.getAttribute('type'),href:e.getAttribute('href'),value:e.type==='password'?'[REDACTED]':e.value,checked:e.checked,controls:e.getAttribute('aria-controls')})")
+                    element=locator.evaluate("e=>({tag:e.tagName.toLowerCase(),role:e.getAttribute('role'),name:e.getAttribute('aria-label')||e.getAttribute('title')||e.querySelector('svg title')?.textContent||e.labels?.[0]?.innerText||e.getAttribute('placeholder')||e.innerText?.trim().slice(0,180)||e.getAttribute('name')||'',classes:typeof e.className==='string'?e.className:'',type:e.type||e.getAttribute('type'),form_id:e.closest('form')?.__poFormId||null,field_selector:e.name?e.tagName.toLowerCase()+'[name='+JSON.stringify(e.name)+'][class='+JSON.stringify(e.className)+']':e.id?'[id='+JSON.stringify(e.id)+']':null,href:e.getAttribute('href'),value:e.type==='password'?'[REDACTED]':e.value,checked:e.checked,controls:e.getAttribute('aria-controls')})")
                 except Exception:pass
                 try:
                     result=original(obj,*a,**kw)
-                    event('assessment_browser_action',api=_cls+'.'+_name,target=target,args=list(a),element=element,success=True,before=before,after=capture('after_browser_action'));return result
+                    event('assessment_browser_action',api=_cls+'.'+_name,task_id='exploration:'+out.name,source_goal=state['executor_goal'],target=target,args=list(a),element=element,success=True,before=before,after=capture('after_browser_action'));return result
                 except Exception as exc:
-                    event('assessment_browser_action',api=_cls+'.'+_name,target=target,args=list(a),element=element,success=False,error=type(exc).__name__,before=before,after=capture('browser_action_error'));raise
+                    event('assessment_browser_action',api=_cls+'.'+_name,task_id='exploration:'+out.name,source_goal=state['executor_goal'],target=target,args=list(a),element=element,success=False,error=type(exc).__name__,before=before,after=capture('browser_action_error'));raise
             wrap(cls,name,action)
     def plan(original,orchestrator,goal):
         result=original(orchestrator,goal);event('planner',goal=goal,plan=[n.goal for n in result]);return result
