@@ -84,3 +84,10 @@ key.sh
 /docs/experiments/full_agent_context_po/PREVIOUS_RESULT.md
 /docs/page_objects/evidence/
 /docs/page_objects/date_picker_evidence/
+
+# Local form-learning experiment records and fixture provenance.
+/docs/experiments/form_generalization/
+/docs/experiments/trace_to_po/
+/tests/fixtures/board_capture_bundle.provenance.json
+/tests/fixtures/board_creation_trace.provenance.json
+/tests/fixtures/creation_exploration_trace.provenance.json
