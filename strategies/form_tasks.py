@@ -10,14 +10,14 @@ import time
 from agent_framework import ActionCommand, PlanningNode, PlanningStatus, Resource
 from core.component_memory import build_component_signature
 from core.structured_observer import capture_structured_observer_snapshot
-from core.form_objects import probe, field, button, root
+from core.task_forms import inventory, forms, button, dispatch, shared_bindings
 from core.form_persistence import TimerPersistence
 
 PREFIX='form-task:'
 
 
-def submit_form_goal(runtime,*,goal,start_url,opener,data,submit_label='Save',readback_kind='timer'):
-    spec=dict(start_url=start_url,opener=opener,data=data,submit_label=submit_label,readback_kind=readback_kind)
+def submit_form_goal(runtime,*,goal,start_url,opener,data,submit_label='Save',readback_kind='timer',binding_context=None):
+    spec=dict(start_url=start_url,opener=opener,data=data,submit_label=submit_label,readback_kind=readback_kind,binding_context=binding_context)
     key='FORM_GOAL:'+goal
     runtime.orchestrator.resource_pool.add(Resource(type=key,value=spec))
     node=PlanningNode(goal=goal,pre_conditions=[key],motivation=PREFIX+json.dumps(spec),post_conditions=['FORM_SUBMITTED'])
@@ -39,7 +39,19 @@ def execute_pending_form_goal(ctx):
     resources=[r for r in runtime.orchestrator.resource_pool.all() if r.type in node.pre_conditions and r.is_available()]
     spec=resources[0].value;runtime.planning_tree.update_node_status(node.goal,PlanningStatus.ACTIVE)
     started=time.perf_counter();completed=False;error=None;provenance={'field_memory_hits':0,'step_reuse_hits':0,'fallback':False}
-    po=driver.page_objects;form=po.form
+    group=os.environ.get('FORM_EXPERIMENT_GROUP','D')
+    po=driver.page_objects
+    if group in {'A','B'} and po is not None:
+        raise RuntimeError('Baseline task must not initialize PO Runtime')
+    if group=='C' and po is None:
+        raise RuntimeError('Proposed PO requires PO Runtime')
+    form=po.form if po is not None else None
+    outcome={}
+    learned=[]
+    bindings=[]
+    binding_context=dict(spec.get('binding_context') or {}, start_url=spec['start_url'])
+    def bind(label, opened=True):
+        return button(driver.page,label,opened,context=binding_context,evidence=bindings)
     if spec.get('readback_kind','timer')=='timer':
         readback=TimerPersistence(driver,spec['start_url'].rstrip('/').split('/')[-1],spec['data'])
     elif spec['readback_kind']=='project-creation':
@@ -53,7 +65,6 @@ def execute_pending_form_goal(ctx):
         readback=ListCreationPersistence(driver,spec['start_url'],spec['data'])
     else:
         raise ValueError('Unsupported application readback adapter')
-    group=os.environ.get('FORM_EXPERIMENT_GROUP','D')
     boundary=getattr(ctx,'_form_primary_boundary',None)
     warm='Beta' in node.goal
     def capture(success,outcome):
@@ -66,78 +77,74 @@ def execute_pending_form_goal(ctx):
             snap=capture_structured_observer_snapshot(driver.page)
             observe_and_fingerprint(ctx._loop_ctx,driver.observe_state())
             return snap
-        snapshot=observe()
+        observe()
         memory=ctx._loop_ctx.component_memory
+        def act(action,target,value=None,key=None,steps=None):
+            if form is not None:
+                return form.dispatch(node.goal,action,target,value,key)
+            return dispatch(driver,node.goal,action,target,value,key,steps)
         def explore():
-            state=probe(driver.page)
-            if not state['open']:
-                form.dispatch(node.goal,'click',button(driver.page,spec['opener'],False));observe()
-            state=probe(driver.page)
-            if not state['fields'] or any(f['disabled'] for f in state['fields']):
-                # Enable control is semantically named by the same component goal.
-                # Reject unsupported multi-stage forms rather than guessing another action.
-                form.dispatch(node.goal,'click',button(driver.page,spec['opener']));observe()
-            state=probe(driver.page)
-            if {f['label'] for f in state['fields']}!=set(spec['data']):
+            if not forms(driver.page):
+                act('click',bind(spec['opener'],False));observe()
+            fields=inventory(driver.page)
+            if not fields or any(f['disabled'] for _,f in fields):
+                act('click',bind(spec['opener']));observe()
+            fields=inventory(driver.page)
+            labels=[f['label'] for _,f in fields]
+            if len(labels)!=len(set(labels)) or set(labels)!=set(spec['data']):
                 raise ValueError('Desired data does not match unique form fields')
-            for f in state['fields']:
-                label=f['label'];value=str(spec['data'][label]);target=field(driver.page,label)
+            for target,f in fields:
+                label=f['label'];value=str(spec['data'][label])
                 signature=build_component_signature(field_type=f['type'],semantic_role='UNKNOWN',label_text=label)
-                suggestion=memory.suggest(signature) if group in {'A','B'} else None
-                if group=='A' and suggestion:
+                suggestion=memory.suggest(signature) if group=='B' else None
+                if suggestion and suggestion.steps:
                     provenance['field_memory_hits']+=1
-                if group=='B' and suggestion and suggestion.steps:
-                    # The original step executor has ONE dynamic value. Reuse each
-                    # field's observed plan independently, without adding a form API.
-                    token='[data-po-field-reuse="current"]'
-                    target.evaluate('e=>e.setAttribute("data-po-field-reuse","current")')
-                    command=ActionCommand(node.goal,'fill',{'selector':token,'value':value})
                     try:
-                        result=form.execute(command,lambda _:driver.execute_interaction_steps(token,value,suggestion.steps))
-                        if not result.success or not form.context['actions'][-1]['validated']:
-                            memory.remember_failure(signature,'step_plan')
-                            raise RuntimeError('Existing field step reuse failed')
+                        act('interaction_steps',target,value,steps=suggestion.steps)
+                        if target.input_value()!=value:
+                            raise RuntimeError('Learned steps did not set desired value')
                         provenance['step_reuse_hits']+=1
-                    finally:
-                        driver.page.locator(token).evaluate_all('(es)=>es.forEach(e=>e.removeAttribute("data-po-field-reuse"))')
+                    except Exception:
+                        memory.remember_failure(signature,'step_plan')
+                        provenance['fallback']=True
+                        act('fill',target,value)
                 else:
-                    form.dispatch(node.goal,'press',target,key='ControlOrMeta+A')
-                    form.dispatch(node.goal,'press',target,key='Backspace')
-                    form.dispatch(node.goal,'fill',target,value)
+                    act('fill',target,value)
+                    if target.input_value()!=value:
+                        raise RuntimeError('Exploration did not set desired value')
+                    # Translate the successful observed actions to the existing
+                    # memory step vocabulary. No PO validator is involved.
+                    learned.append((signature,[
+                        {'op':'type','sel':'{anchor}','val':'{value}'}]))
                 observe()
-                if group=='A':memory.remember_success(signature,'native_fill',source='exploration')
-                if group=='B':memory.remember_success(signature,'step_plan',source='exploration',steps=[{'op':'press','sel':'{anchor}','val':'ControlOrMeta+A'},{'op':'press','sel':'{anchor}','val':'Backspace'},{'op':'type','sel':'{anchor}','val':'{value}'}])
-            form.dispatch(node.goal,'click',button(driver.page,spec['submit_label']));observe()
-        if group in {'C','D'}:
-            completed=form.submit(spec['data'],node.goal,explore,readback,strict=group=='C',boundary=capture,identity={'opener':spec['opener'],'submit':spec['submit_label']})
-            provenance['fallback']=form.last_outcome.get('fallback',False)
+            act('click',bind(spec['submit_label']));observe()
+        if form is not None:
+            with shared_bindings(driver.page,binding_context,bindings):
+                form.submit(spec['data'],node.goal,explore,readback,strict=False,boundary=capture,identity={'opener':spec['opener'],'submit':spec['submit_label']})
+            outcome=dict(form.last_outcome)
+            provenance['fallback']=outcome.get('fallback',False)
         else:
-            try:trace=form.operation(node.goal,explore,readback)
-            except Exception as exc:
-                error=type(exc).__name__+': '+str(exc);trace=form.last_trace or {}
-            actions=trace.get('actions',[])
-            ui=bool(actions and not probe(driver.page)['open'] and all(a['validated'] for a in actions))
-            form.last_outcome=dict(replayed=False,completed=ui and trace.get('persistence')=='verified',
-                                  reported_ui_success=ui,persistence=trace.get('persistence'))
-            capture(ui,form.last_outcome)
-            completed=form.last_outcome['completed']
-            if warm and not ui and probe(driver.page)['open']:
-                form.last_outcome['fallback']=True
-                try:
-                    recovery=form.operation(node.goal,explore,readback)
-                    completed=bool(not probe(driver.page)['open'] and recovery['persistence']=='verified' and recovery['actions'] and all(a['validated'] for a in recovery['actions']))
-                except Exception:completed=False
-                form.last_outcome['completed']=completed
+            explore()
     except Exception as exc:
         error=type(exc).__name__+': '+str(exc)
-        capture(False,dict(failure=error))
+    # Run the same application-state oracle even after an execution/observation
+    # error: a mutation may already have committed. No retry is inferred here.
+    try:
+        completed=readback()=='verified'
+    except Exception as exc:
+        completed=False
+        error=error or type(exc).__name__+': '+str(exc)
+    if completed and group=='B':
+        for signature,steps in learned:
+            memory.remember_success(signature,'step_plan',source='exploration',steps=steps)
+    capture(completed,outcome)
     ctx._form_last_result=dict(goal=node.goal,completed=completed,error=error,provenance=provenance,
-        duration=time.perf_counter()-started,po_outcome=form.last_outcome,
-        readbacks=readback.evidence,planner_goals=[n.goal for n in plan],resource_types=[r.type for r in resources])
+        duration=time.perf_counter()-started,po_outcome=outcome,
+        readbacks=readback.evidence,semantic_bindings=bindings,planner_goals=[n.goal for n in plan],resource_types=[r.type for r in resources])
     if completed:runtime.orchestrator.resource_pool.add(Resource(type='FORM_SUBMITTED',value={'goal':node.goal}))
     else:
         if not hasattr(ctx._loop_ctx,'_error_feedback'):ctx._loop_ctx._error_feedback=[]
-        ctx._loop_ctx._error_feedback.append('Form failed: '+node.goal+': '+str(error or form.last_outcome.get('failure')))
+        ctx._loop_ctx._error_feedback.append('Form failed: '+node.goal+': '+str(error or outcome.get('failure')))
     runtime.planning_tree.update_node_status(node.goal,PlanningStatus.SUCCESS if completed else PlanningStatus.FAILED)
     runtime.orchestrator.notify_node_status_changed(node)
     return completed

@@ -1,0 +1,25 @@
+{
+  "starting_revision": "f8d6fb7e1abb874cdad12a4b8307ad2ba3a4a022",
+  "historical_revision": "753dfac14b72a3327cf90b0ffcb68f4910336600",
+  "head_sources": {
+    "core/page_objects.py": "d27d6931666a709154d403e3e4f50e7b33c51a145d3ee8033e39b6a4dee45047",
+    "core/dropdown_objects.py": "31e6aadde3b9a1fe5b7cab503f5fb56653bb76d7a4c81bcb4fdb74c141400c23",
+    "core/date_picker_objects.py": "c14a29486e5aba66a57a77c8e675a75c668e334c05abec0b0a255c0d7d414b11",
+    "core/form_objects.py": "acb33159d2a6635560b2dd5a7856fb3c043709e32cd9dcd7bbc141ac35d4a81b",
+    "core/po_context.py": "4355f0b5bf27e748ce64fdb947008b9d17f810afe403a372c6aed80825c84e21",
+    "core/po_runtime.py": "cdefcd3c138ae98af0c3a2856b7f4e1c217db43d25a22006ff1feb2a989b280e"
+  },
+  "historical_sources": {
+    "experiments/context_po/baseline/date_picker_objects.py": "18e1dbfd73eb9acebe3348ccebfc64311599c3c13614f39b82ba7b580f765f59",
+    "experiments/context_po/baseline/dropdown_objects.py": "f0db1bc76c01a7d542194da19bd19699c9aeeec709a493d4bade99d86f719559",
+    "experiments/context_po/baseline/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "experiments/context_po/baseline/page_objects.py": "818a0782404726c9bb9cdff7bbd11c37644a25446a707a28908de265ffe5b739"
+  },
+  "starting_memory_sha256": "8f078f10703b9f38f144906c37a7604ab3e61cbf0bb80e7d4284329224d5d306",
+  "identity_sha256": "6868c266baba6c0151a9b63b4b3ce77bc5bef45b030b95624c26c8ea151a7aab",
+  "starting_memory_evidence": "RAW_RESULTS/abc_harness_20261206_r5/manifest.json",
+  "live_binding_sources": {
+    "core/live_semantics.py": "2bcb9e13ce4e6e5d29f9cdcef2b49beaf94a4d1a2593a3ea4a26f51f17d1ba6b",
+    "core/task_forms.py": "8c30b57f134957518f62157217c6aa325f3209717521013c017190d412fe0176"
+  }
+}

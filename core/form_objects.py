@@ -11,6 +11,8 @@ import uuid
 from core.po_context import (Compatibility, Match, SemanticMismatch, context_key,
                              classify_failure, Failure, NetworkEvidence)
 from agent_framework import ActionCommand
+from core.semantic_identity import form_candidate_identity
+from core.live_semantics import source_reference
 
 class FormValidationError(RuntimeError):
     """The executor returned, but the observed form transition did not pass."""
@@ -370,7 +372,8 @@ class FormRuntime:
         if rt.config.reuse:
             candidates=rt.repository.search(component_type='multi-step-form')
             candidate=next((p for p in candidates if rt.repository.available(p['id'],scope) and identity
-                and p['steps'][0]['label']==identity['opener'] and p['steps'][-1]['label']==identity['submit']),None)
+                and form_candidate_identity(p['steps'][0]['label'],p['steps'][-1]['label'])
+                ==form_candidate_identity(identity['opener'],identity['submit'])),None)
         rebound=False
         if candidate:
             effective_completion=dict(candidate.get('completion') or {})
@@ -403,7 +406,8 @@ class FormRuntime:
                         if step['action']=='fill':self.dispatch(task,'fill',target,str(data[step['label']]))
                         else:self.dispatch(task,'press',target,key=step['key'])
                     else:
-                        self.dispatch(task,step['action'],button(page,step['label'],state.get('open',False),candidate.get('opener_features') if i==0 else None))
+                        with source_reference(candidate, i):
+                            self.dispatch(task,step['action'],button(page,step['label'],state.get('open',False),candidate.get('opener_features') if i==0 else None))
             try:trace=self.operation(task,replay,readback,True,effective_completion or None)
             except Exception as exc:error=exc;trace=self.last_trace or {}
             if context_binding:

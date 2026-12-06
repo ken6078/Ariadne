@@ -94,15 +94,22 @@ class AUT:
 
 
 def run(output, trials=10, seed=20261204):
+    from experiments.context_po.source_integrity import verify_sources
+    integrity = verify_sources()
     output.mkdir(parents=True, exist_ok=False)
     aut = AUT(output)
     rng = random.Random(seed)
     rows, order = [], []
     manifest = dict(seed=seed, trials=trials, scenarios=SCENARIOS, order=order,
+                    source_integrity=integrity,
                     application='local component AUT with SQLite persistence',
                     baseline='frozen pre-change runtime; unchanged memory executor',
                     source_hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest()
-                        for p in [Path(__file__), *Path('experiments/context_po/baseline').glob('*.py'),
+                        for p in [Path(__file__), Path('experiments/context_po/analyze.py'),
+                                  Path('experiments/context_po/source_integrity.py'),
+                                  Path('experiments/context_po/source_integrity.json'),
+                                  Path('core/form_objects.py'),Path('core/semantic_identity.py'),
+                                  Path('core/po_runtime.py'),*Path('experiments/context_po/baseline').glob('*.py'),
                                   Path('core/po_context.py'),Path('core/dropdown_objects.py'),Path('core/page_objects.py'),
                                   Path('core/date_picker_objects.py'),Path('strategies/dropdown_tasks.py'),
                                   Path('core/component_memory.py'),Path('infrastructure/browser_drivers.py'),

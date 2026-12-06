@@ -19,13 +19,13 @@ SNAPSHOT = r'''() => {
 }'''
 
 
-def main():
+def main(task_boundary_ready=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--seed',type=int,default=20261205)
     args=parser.parse_args(); out=args.output;out.mkdir(parents=True,exist_ok=True)
     from experiments.po_reuse.worker import instrument
-    counters,event,stream=instrument('C',out,args.seed)
+    counters,event,stream=instrument(os.environ.get('FORM_EXPERIMENT_GROUP','C'),out,args.seed)
     from infrastructure.browser_drivers import PlaywrightDriver
     from playwright.sync_api import Page,Locator,ElementHandle
     from agent_framework.use_cases import TaskOrchestrator
@@ -34,7 +34,7 @@ def main():
     import main as agent
     state={'driver':None,'snapshots':0,'seen':set(),'executor_goal':None}
     snapshots=(out/'snapshots.jsonl').open('w',buffering=1)
-    def capture(reason):
+    def capture(reason, boundary=None):
         d=state['driver']
         if not d or not d._handles:return None
         try:
@@ -42,14 +42,20 @@ def main():
             from core.form_objects import probe
             data['po_form']=probe(d.page)
             data.update(id=state['snapshots'],reason=reason,seconds=time.perf_counter())
+            if boundary is not None:data['task_boundary']=dict(boundary, snapshot_id=data['id'], page_url=data['url'])
             state['snapshots']+=1
             snapshots.write(json.dumps(data)+'\n')
+            if boundary is not None:
+                with (out/'task-boundaries.jsonl').open('a') as sink:sink.write(json.dumps(data)+'\n')
+            if reason=='browser_close':(out/'final-browser-snapshot.json').write_text(json.dumps(data,indent=2))
             key=hashlib.sha256(json.dumps([data['url'],data['text'],data['elements']],sort_keys=True).encode()).hexdigest()
             if key not in state['seen']:
                 state['seen'].add(key)
                 if len(state['seen'])<=160:d.page.screenshot(path=str(out/f'state-{data["id"]:05d}.png'))
             return data['id']
-        except Exception as exc:event('snapshot_error',error=type(exc).__name__)
+        except Exception as exc:
+            event('snapshot_error',error=type(exc).__name__)
+            if boundary is not None:raise RuntimeError('Task-boundary snapshot capture failed') from exc
     def wrap(cls,name,fn):
         original=getattr(cls,name)
         @functools.wraps(original)
@@ -158,6 +164,7 @@ def main():
         if os.environ.get('PO_EVAL_AUTH_TOKEN'):ctx._has_authenticated=True;ctx._current_role=os.environ.get('ASSESSMENT_ROLE','admin')
         return ctx
     agent._build_context=context
+    if task_boundary_ready is not None:task_boundary_ready(capture)
     exit_code=None
     try:exit_code=agent.run()
     finally:

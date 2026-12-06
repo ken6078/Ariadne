@@ -715,6 +715,11 @@ class PlaywrightDriver(BrowserPort):
                 }
                 return result
 
+            if action_name == "interaction_steps":
+                return self.execute_interaction_steps(
+                    str(params.get("selector") or ""),
+                    str(params.get("value") or ""), params.get("steps") or [])
+
             if action_name == "hover":
                 selector = str(params.get("selector") or params.get("target") or "")
                 if not selector:

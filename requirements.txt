@@ -11,6 +11,9 @@ playwright>=1.44
 # Validate evidence-backed generated Page Object definitions (opt-in PoC).
 jsonschema>=4.22
 
+# Decode Playwright's YAML accessibility snapshots without executable tags.
+PyYAML>=6.0
+
 # LLM backend (default provider; LLM_PROVIDER=openai).
 openai>=1.30
 

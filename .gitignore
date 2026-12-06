@@ -56,7 +56,12 @@ key.sh
 /docs/experiments/full_agent_context_po/raw/*/
 
 # Generated experiment outputs stay local, including reports and summaries.
+# Raw traces, source snapshots, database dumps, and generated experiment reports.
+/RAW_RESULTS/
 /RESULT.md
+/ABLATION_RESULTS.md
+/EXPERIMENT_RESULTS.md
+/FAILURE_ANALYSIS.md
 /experiments/*/PREVIOUS_RESULT.md
 /docs/experiments/context_po/*
 !/docs/experiments/context_po/*.md

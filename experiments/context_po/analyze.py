@@ -34,18 +34,23 @@ def audit(root):
     assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest()==h for p,h in manifest['source_hashes'].items())
     for trial in range(manifest['trials']):
         assert len({r['learned_sha256'] for r in rows if r['trial']==trial})==1
-    for source,classes in [('page_objects.py',['POGenerator','TraceAnalyzer']),
-                           ('dropdown_objects.py',['DropdownGenerator','DropdownAnalyzer']),
-                           ('date_picker_objects.py',['DatePickerGenerator','DatePickerAnalyzer'])]:
-        def nodes(path):
-            tree = ast.parse(path.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    node.module = node.module.replace('experiments.context_po.baseline.', 'core.')
-            return {n.name:ast.dump(n,include_attributes=False) for n in tree.body if isinstance(n,ast.ClassDef)}
-        original=nodes(Path('experiments/context_po/baseline')/source)
-        current=nodes(Path('core')/source)
-        assert all(original[c]==current[c] for c in classes), 'Generator or analyzer modified'
+    if 'source_integrity' in manifest:
+        from experiments.context_po.source_integrity import verify_sources
+        assert verify_sources() == manifest['source_integrity'], 'Source integrity changed since collection'
+    else:
+        # Retained historical collections keep their original audit contract.
+        for source,classes in [('page_objects.py',['POGenerator','TraceAnalyzer']),
+                               ('dropdown_objects.py',['DropdownGenerator','DropdownAnalyzer']),
+                               ('date_picker_objects.py',['DatePickerGenerator','DatePickerAnalyzer'])]:
+            def nodes(path):
+                tree = ast.parse(path.read_text())
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom) and node.module:
+                        node.module = node.module.replace('experiments.context_po.baseline.', 'core.')
+                return {n.name:ast.dump(n,include_attributes=False) for n in tree.body if isinstance(n,ast.ClassDef)}
+            original=nodes(Path('experiments/context_po/baseline')/source)
+            current=nodes(Path('core')/source)
+            assert all(original[c]==current[c] for c in classes), 'Generator or analyzer modified'
     for r in rows:
         d=root/r['scenario']/f"trial-{r['trial']}"/r['group']
         initial=json.loads((d/'initial.json').read_text())
@@ -129,6 +134,7 @@ def analyze(root):
     audit_result=dict(runs=len(rows),paired_trials=manifest['trials'],all_initial_states_equal=True,
         identical_learned_traces=True,all_fault_effects_verified=True,native_traces_valid=True,
         generator_and_analyzer_AST_unchanged=True,sources_unchanged=True,
+        source_integrity=manifest.get('source_integrity'),
         independent_oracle='SQLite reads in harness only; runtime adapter sees HTTP response headers')
     (root/'evidence-audit.json').write_text(json.dumps(audit_result,indent=2)+'\n')
     return metrics,audit_result

@@ -7,6 +7,7 @@ interacted with, keyed by a structural signature rather than a raw selector.
 from __future__ import annotations
 
 import re
+import os
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Tuple
 
@@ -143,6 +144,7 @@ class ComponentInteractionMemory:
     """Per-session learned interaction recipes for form components."""
 
     def __init__(self) -> None:
+        self.enabled = os.environ.get("COMPONENT_MEMORY_ENABLED", "1").lower() not in {"0", "false", "no"}
         self._entries: dict[str, ComponentMemoryEntry] = {}
 
     def remember_success(
@@ -154,6 +156,8 @@ class ComponentInteractionMemory:
         notes: str = "",
         steps: Optional[List[dict]] = None,
     ) -> None:
+        if not self.enabled:
+            return
         # A step-plan recipe (steps present) is stored under recipe_type "step_plan";
         # reject a malformed plan so we never persist/replay something unexecutable.
         if steps is not None:
@@ -187,6 +191,8 @@ class ComponentInteractionMemory:
         )
 
     def remember_failure(self, signature: ComponentSignature, recipe_type: str) -> None:
+        if not self.enabled:
+            return
         normalized = normalize_recipe_type(recipe_type)
         entry = self._entries.get(signature.key)
         if not entry or entry.recipe.recipe_type != normalized:
@@ -195,6 +201,8 @@ class ComponentInteractionMemory:
         entry.recipe.confidence = max(0.1, entry.recipe.confidence - 0.18)
 
     def suggest(self, signature: ComponentSignature) -> Optional[MemorySuggestion]:
+        if not self.enabled:
+            return None
         exact = self._entries.get(signature.key)
         if exact and exact.recipe.confidence >= 0.45:
             return MemorySuggestion(
@@ -235,6 +243,22 @@ class ComponentInteractionMemory:
             source="memory",
             steps=entry.recipe.steps,
         )
+
+    def export_entries(self):
+        from dataclasses import asdict
+        return [asdict(entry) for entry in self._entries.values()] if self.enabled else []
+
+    def import_entries(self, entries):
+        if not self.enabled and entries:
+            raise ValueError('Cannot transfer memory to a disabled method')
+        for item in entries:
+            sig = dict(item['signature'])
+            sig['tokens'] = tuple(sig['tokens'])
+            signature = ComponentSignature(**sig)
+            recipe = ComponentRecipe(**item['recipe'])
+            if recipe.steps is not None and not validate_step_plan(recipe.steps):
+                raise ValueError('Invalid transferred interaction steps')
+            self._entries[signature.key] = ComponentMemoryEntry(signature, recipe)
 
     @staticmethod
     def _similarity(a: ComponentSignature, b: ComponentSignature) -> float:
