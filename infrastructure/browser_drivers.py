@@ -472,6 +472,9 @@ class PlaywrightDriver(BrowserPort):
 
         # Start network interception from the beginning
         self._start_intercept()
+        automatic = getattr(self.page_objects, "automatic", None)
+        if automatic is not None:
+            automatic.attach(page)
 
     def snapshot_storage_state(self) -> None:
         """Best-effort capture of cookies/localStorage before a recovery-driven close().
@@ -672,6 +675,17 @@ class PlaywrightDriver(BrowserPort):
         return self._handles.page
 
     def execute(self, action: ActionCommand) -> ActionResult:
+        workflow = getattr(self.page_objects, "workflow", None)
+        automatic = getattr(self.page_objects, "automatic", None)
+        if workflow is not None and workflow.scope is not None:
+            if automatic is not None and automatic.pending is not None:
+                automatic.abandon("explicit-workflow-boundary")
+            return workflow.execute(action)
+        components = [getattr(self.page_objects, name, None) for name in ("form", "dropdown", "date_picker")]
+        if automatic is not None and not getattr(self.page_objects, "_replaying", False) and not any(getattr(component, "context", None) is not None for component in components):
+            return automatic.execute(action, self._execute)
+        if automatic is not None and automatic.pending is not None:
+            automatic.abandon("component-replay-boundary")
         if self.page_objects is not None:
             return self.page_objects.execute(action, self._execute)
         return self._execute(action)
@@ -771,12 +785,19 @@ class PlaywrightDriver(BrowserPort):
                     fill_type = str(pair.get("type") or "fill")
                     if not selector:
                         return ActionResult(success=False, observation="missing selector in pair", error="missing selector in pair")
-                    if fill_type == "select":
-                        page.select_option(selector, value)
+                    def perform_pair():
+                        if fill_type == "select":
+                            page.select_option(selector, value)
+                        else:
+                            page.fill(selector, value)
                         self._commit_field_events(page, selector)
+                    automatic = getattr(self.page_objects, "automatic", None)
+                    if automatic is not None and automatic.batch_active:
+                        automatic.execute_inner(ActionCommand(action.goal_id,
+                            "select_option" if fill_type == "select" else "fill",
+                            {"selector": selector, "value": value}), perform_pair)
                     else:
-                        page.fill(selector, value)
-                        self._commit_field_events(page, selector)
+                        perform_pair()
                     filled_selectors.append(selector)
                 # Post-fill silence: wait for networkidle after all fills
                 self._wait_networkidle(timeout_ms=3000)
@@ -872,6 +893,9 @@ class PlaywrightDriver(BrowserPort):
                 page.wait_for_load_state("domcontentloaded", timeout=self._observe_domcontentloaded_timeout_ms)
             except Exception:
                 pass
+        automatic = getattr(self.page_objects, "automatic", None)
+        if automatic is not None:
+            automatic.flush()
         state: Dict[str, Any] = {
             "url": page.url,
             "html": self._capture_runtime_html_from_page(page),

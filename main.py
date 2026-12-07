@@ -25610,11 +25610,20 @@ def _backtrack_from_error_page(ctx: AgentContext) -> str:
 # ---------------------------------------------------------------------------
 
 def _reason_and_act(ctx: AgentContext, p: Perception, state: Dict[str, Any]) -> str:
+    from strategies.workflow_tasks import execute_pending_workflow_goal
+    if execute_pending_workflow_goal(ctx) is not None:
+        return "CONTINUE"
     from strategies.form_tasks import execute_pending_form_goal
     if execute_pending_form_goal(ctx) is not None:
         return "CONTINUE"
     from strategies.dropdown_tasks import execute_pending_dropdown_goal
     if execute_pending_dropdown_goal(ctx) is not None:
+        return "CONTINUE"
+    from strategies.workflow_tasks import execute_observed_workflow_opportunity
+    if execute_observed_workflow_opportunity(ctx) is not None:
+        return "CONTINUE"
+    from strategies.observed_exploration import explore_observed_controls
+    if explore_observed_controls(ctx) is not None:
         return "CONTINUE"
     # Bail immediately on browser error pages — record, remember, backtrack
     if p.page_type == PageType.ERROR_PAGE:

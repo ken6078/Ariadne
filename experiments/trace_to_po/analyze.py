@@ -137,7 +137,33 @@ def learn_phase(phase, env, token):
     return result
 
 
+def compile_workflow_index(index, destination, generator=None):
+    """Post-run bridge for the core privacy index, independent of form templates.
+
+    Raw legacy observations are not accepted here: sensitive values/targets lost
+    in old recordings cannot safely be reconstructed after the fact.
+    """
+    from core.workflow_objects import validate_index, WorkflowGenerator
+    from core.page_objects import POConfig
+    validate_index(index)
+    destination=Path(destination)
+    recorder=TraceRecorder(destination);repo=PORepository(destination)
+    recorder.save(index)
+    generator=generator or WorkflowGenerator()
+    definitions=POGenerator.generate_many({'workflow_index':index},config=POConfig.from_env(),backend_generator=generator)
+    for definition in definitions:repo.save(definition)
+    write(destination/'analysis.json',dict(generator.report,generated_definitions=len(definitions),
+          source_trace_id=index['id'],replay_attempted=False))
+    return definitions,repo
+
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('phase',type=Path);p.add_argument('destination',type=Path);a=p.parse_args()
-    traces,repo=compile_phase(a.phase,a.destination)
-    print(json.dumps(dict(segments=len(traces),qualified=sum(t['accepted'] for t in traces),generated=len(repo.entries))))
+    p=argparse.ArgumentParser();p.add_argument('phase',type=Path);p.add_argument('destination',type=Path)
+    p.add_argument('--workflow-index',action='store_true',help='phase is a safe workflow trace JSON, not raw observations')
+    a=p.parse_args()
+    if a.workflow_index:
+        definitions,repo=compile_workflow_index(json.loads(a.phase.read_text()),a.destination)
+        print(json.dumps(dict(generated=len(definitions),replay_attempted=False)))
+    else:
+        traces,repo=compile_phase(a.phase,a.destination)
+        print(json.dumps(dict(segments=len(traces),qualified=sum(t['accepted'] for t in traces),generated=len(repo.entries))))

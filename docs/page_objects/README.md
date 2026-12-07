@@ -1,13 +1,23 @@
 # Automatic Page Object PoC
 
+**Ordinary-crawler status:** the [natural integration acceptance](workflow_evidence/20261207-natural-integration/README.md)
+passes the browser-observed profile with one live-model workflow and two independently
+corroborated normal-planner reuses. DOM-only still fails. This remains experimental
+and off by default, with evidence scoped to isolated 4gaBoards and supported JSON
+creation flows; no general-site or performance claim is made. The earlier
+[natural exploration failure](workflow_evidence/20261207-natural-crawler/README.md) is retained.
+
+The new opt-in [automatic observation/readback path](AUTOMATIC_WORKFLOWS.md) learns supported creation evidence from ordinary driver commands and observed JSON traffic, without configuring a business adapter.
+
+The optional [grounded workflow path](WORKFLOWS.md) adds LLM proposals with deterministic grounding and independent replay verification. It supports different linear functions through a shared contract and executor. `PO_GENERATOR_MODE=rules` remains the default; the component documentation below describes that existing path. The [real 4gaBoards + live-model results](workflow_evidence/20261207-real-aut/README.md) verify two workflow functions, persisted reuse and independent API/SQL results.
+
 This additive implementation supports TypeAndCommit, scoped DatePicker tasks, observed ARIA-linked Dropdowns, and trace-derived owned multi-input forms.
 
 The real 4gaBoards form experiment is documented in [form architecture](../experiments/form_po/ARCHITECTURE.md), [selection and rationale](../experiments/form_po/SELECTION.md), and [reproduction instructions](../../experiments/form_po/README.md). Its form-specific semantic contract reuses recording, generation dispatch, repository, lineage and failure infrastructure. Dropdown and ContextAwarePO-v2 matching remain unchanged. The supported form is a multi-operation popup, not a multi-page wizard.
 The original **type-and-commit** interaction is learned from actual
 validated execution: fill an input, press Enter, and observe the new value as a
 visible line of text in its surrounding component. It rebinds the method to a
-compatible observed input and accepts a new value after validating the actual interaction. The DatePicker extension is described below. Arbitrary widgets and composed
-business workflows remain unsupported.
+compatible observed input and accepts a new value after validating the actual interaction. The DatePicker extension is described below. Arbitrary widgets remain unsupported by the component generators; explicitly scoped linear business workflows use the separate workflow contract linked above.
 
 See [architecture inspection](ARCHITECTURE.md), [results](../../RESULT.md), and
 [the JSON Schema](../../resources/page_objects/po.schema.json).
@@ -231,7 +241,7 @@ are not individual traces. Existing direct `page.*` calls elsewhere and internal
 `execute_interaction_steps` operations are not instrumented. Broadening this
 boundary is future work, not an implemented claim.
 
-Matching is structural and strict. There is no semantic LLM abstraction, fuzzy
+Component matching is structural. The rule path has no semantic LLM abstraction, fuzzy
 locator repair, nested-widget inference, general widget parameter type
 inference, cross-page composition or automatic database dependency planning.
 The recognized input pattern needs no semantic LLM call; unsupported traces are

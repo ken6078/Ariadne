@@ -26,6 +26,10 @@ _SECRET = re.compile(r"password|passwd|secret|token|auth|credential|api.?key|cre
 
 
 def validate_po(po: dict) -> None:
+    if po.get("component_type") == "workflow":
+        from core.workflow_objects import validate_workflow
+        validate_workflow(po)
+        return
     from jsonschema import Draft202012Validator
     Draft202012Validator(json.loads(SCHEMA_PATH.read_text())).validate(po)
     if po.get("component_type") == "date-picker":
@@ -49,13 +53,17 @@ class POConfig:
     generate: bool = False
     reuse: bool = False
     directory: str = "output/page_objects"
+    generator_mode: str = "rules"
 
     @classmethod
     def from_env(cls) -> "POConfig":
         def enabled(name):
             return os.environ.get(name, "0").lower() in {"1", "true", "yes", "on"}
+        mode = os.environ.get("PO_GENERATOR_MODE", "rules").lower()
+        if mode not in {"rules", "llm", "hybrid"}:
+            raise ValueError("PO_GENERATOR_MODE must be rules, llm or hybrid")
         return cls(enabled("PO_TRACE_ENABLED"), enabled("PO_GENERATION_ENABLED"),
-                   enabled("PO_REUSE_ENABLED"), os.environ.get("PO_DIRECTORY", "output/page_objects"))
+                   enabled("PO_REUSE_ENABLED"), os.environ.get("PO_DIRECTORY", "output/page_objects"), mode)
 
     @property
     def active(self):
@@ -179,6 +187,35 @@ class TraceAnalyzer:
 
 class POGenerator:
     @staticmethod
+    def generate_many(trace, *, config=None, backend_generator=None):
+        """Formal generation dispatch. Workflow candidates bypass FormAnalyzer.
+
+        No replay is authorized here. Existing generate() remains the stable
+        rule compiler used by component callers and frozen experiments.
+        """
+        config = config or POConfig.from_env()
+        if not config.generate:
+            return []
+        output = []
+        if config.generator_mode in {'llm', 'hybrid'} and 'workflow_index' in trace:
+            from core.workflow_objects import WorkflowGenerator
+            generator = backend_generator or WorkflowGenerator()
+            output = generator.generate(trace['workflow_index'])
+        if not output and config.generator_mode in {'rules', 'hybrid'}:
+            # A privacy index is not a legacy component trace. A fallback needs
+            # actual component evidence, and may legitimately produce nothing.
+            rule_trace = trace.get('rule_trace', trace)
+            try:
+                po = POGenerator.generate(rule_trace)
+            except (KeyError, TypeError, ValueError):
+                po = None
+            if po:
+                output = [po]
+                if backend_generator is not None:
+                    backend_generator.report.update(source='rules', status='generated', fallback=True)
+        return output
+
+    @staticmethod
     def generate(trace: dict) -> dict | None:
         if trace.get("component_type") == "date-picker":
             from core.date_picker_objects import DatePickerGenerator
@@ -225,6 +262,9 @@ class PORepository:
                       "reuse_history": [], "successes": 0, "failures": 0, "unreliable": False})
         if po["source_trace_id"] not in entry["generation_history"]:
             entry["generation_history"].append(po["source_trace_id"])
+            entry.setdefault("generation_sources", []).append(dict(
+                source_trace_id=po["source_trace_id"],
+                source=po.get("provenance", {}).get("source", "rules")))
         self.flush()
 
     def flush(self):
@@ -240,11 +280,37 @@ class PORepository:
         candidates = []
         for e in self.entries.values():
             po = e["definition"]
+            if po["component_type"] == "workflow":
+                continue
             decision = compare_features(po["features"], features)
             if (po["component_type"] == component_type and po["confidence"] >= .9
                     and decision.allowed and self.available(po["id"], context)):
                 candidates.append((decision.classification != 'compatible', po))
         return sorted(candidates, key=lambda item: item[0])[0][1] if candidates else None
+
+    def match_workflow(self, name, *, aut):
+        from core.workflow_objects import digest
+        from core.semantic_identity import canonical_semantic_name
+        context = digest(aut)
+        return [e['definition'] for e in self.entries.values()
+                if e['definition'].get('component_type') == 'workflow'
+                and canonical_semantic_name(e['definition']['name']) == canonical_semantic_name(name)
+                and e['definition']['lifecycle']['status'] == 'replay-verified'
+                and context in e['definition']['lifecycle']['verified_contexts']
+                and self.available(e['definition']['id'], context)]
+
+    def workflow_result(self, po, success, context, reason, trace_id, *, reuse):
+        validate_po(po)
+        entry = self.entries[po['id']]
+        entry['definition'] = json.loads(json.dumps(po))
+        event = dict(success=success, context=context, reason=reason, source_trace_id=trace_id,
+                     time=time.time(), kind='reuse' if reuse else 'validation')
+        entry.setdefault('validation_history', []).append(event)
+        if reuse:
+            self.replay_result(po['id'], success, 'workflow', reason, context=context,
+                               evidence={'source_trace_id': trace_id})
+        else:
+            self.flush()
 
     def available(self, po_id, context=None):
         entry = self.entries[po_id]
@@ -263,6 +329,10 @@ class PORepository:
     def replay_result(self, po_id: str, success: bool, task_id: str, reason: str,
                       *, context=None, evidence=None, definition_defect=False):
         e = self.entries[po_id]
+        if e["definition"].get("component_type") == "workflow" and (
+                e["definition"]["lifecycle"]["status"] != "replay-verified" or
+                context not in e["definition"]["lifecycle"]["verified_contexts"]):
+            raise ValueError("Workflow candidate validation is not reuse")
         e["successes" if success else "failures"] += 1
         event = {"time": time.time(), "task_id": task_id, "success": success,
                  "reason": reason, "context": context, "evidence": evidence or {},
@@ -296,6 +366,10 @@ class PageObjectRuntime:
         self.dropdown = DropdownRuntime(self)
         from core.form_objects import FormRuntime
         self.form = FormRuntime(self)
+        from core.workflow_objects import WorkflowRuntime
+        self.workflow = WorkflowRuntime(self)
+        from core.automatic_workflows import create_automatic
+        self.automatic = create_automatic(self)
 
     def probe(self, selector: str, value: str = "") -> dict | None:
         try:
@@ -371,8 +445,7 @@ class PageObjectRuntime:
             if TraceAnalyzer.qualifies(trace):
                 self.recorder.save(trace)
                 if self.config.generate and not self._replaying:
-                    po = POGenerator.generate(trace)
-                    if po:
+                    for po in POGenerator.generate_many(trace, config=self.config):
                         self.repository.save(po)
         return result
 

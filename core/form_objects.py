@@ -438,8 +438,8 @@ class FormRuntime:
                 completed=bool(not probe(page)['open'] and trace['persistence']=='verified' and trace['actions'] and all(a['validated'] for a in trace['actions']))
             if rt.config.generate:
                 from core.page_objects import POGenerator
-                po=POGenerator.generate(trace)
-                if po:rt.repository.save(po)
+                for po in POGenerator.generate_many(trace, config=rt.config):
+                    rt.repository.save(po)
             self.last_outcome.update(completed=completed,fallback_persistence=trace['persistence'])
             return completed
         except Exception as exc:

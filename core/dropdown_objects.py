@@ -405,8 +405,8 @@ class DropdownRuntime:
             self.last_outcome.update(getattr(self, 'replay_evidence', {}) if attempted else {})
             raise
         if trace["accepted"] and rt.config.generate:
-            definition = DropdownGenerator.generate(trace)
-            if definition:
+            from core.page_objects import POGenerator
+            for definition in POGenerator.generate_many(trace, config=rt.config):
                 rt.repository.save(definition)
         after = self.probe(component, value)
         completed = bool(

@@ -46,6 +46,7 @@ def execute_pending_form_goal(ctx):
     if group=='C' and po is None:
         raise RuntimeError('Proposed PO requires PO Runtime')
     form=po.form if po is not None else None
+    workflow=po.workflow if po is not None and po.config.generator_mode=="llm" else None
     outcome={}
     learned=[]
     bindings=[]
@@ -80,6 +81,8 @@ def execute_pending_form_goal(ctx):
         observe()
         memory=ctx._loop_ctx.component_memory
         def act(action,target,value=None,key=None,steps=None):
+            if workflow is not None and workflow.scope is not None:
+                return workflow.dispatch(action,target,value,key)
             if form is not None:
                 return form.dispatch(node.goal,action,target,value,key)
             return dispatch(driver,node.goal,action,target,value,key,steps)
@@ -118,7 +121,12 @@ def execute_pending_form_goal(ctx):
                         {'op':'type','sel':'{anchor}','val':'{value}'}]))
                 observe()
             act('click',bind(spec['submit_label']));observe()
-        if form is not None:
+        if workflow is not None:
+            from core.workflow_persistence import CallableReadbackEvidence
+            workflow.operation(explore, bindings={}, parameters={},
+                adapters={'application':CallableReadbackEvidence(readback)}, aut=spec['start_url'])
+            outcome=dict(workflow.last_report, attempted=False, replayed=False, fallback=False)
+        elif form is not None:
             with shared_bindings(driver.page,binding_context,bindings):
                 form.submit(spec['data'],node.goal,explore,readback,strict=False,boundary=capture,identity={'opener':spec['opener'],'submit':spec['submit_label']})
             outcome=dict(form.last_outcome)

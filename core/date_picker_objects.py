@@ -289,8 +289,8 @@ class DatePickerRuntime:
             return True
         trace = self._operation(selector, value, task_id, explore)
         if trace['accepted'] and rt.config.generate:
-            definition = DatePickerGenerator.generate(trace)
-            if definition:
+            from core.page_objects import POGenerator
+            for definition in POGenerator.generate_many(trace, config=rt.config):
                 rt.repository.save(definition)
         after = self.probe(selector, value)
         completed = bool(after and after['selected_matches'] and after['valid'] and not after['open'] and not after['errors']

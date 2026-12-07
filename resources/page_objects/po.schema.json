@@ -845,6 +845,225 @@
           }
         }
       ]
+    },
+    {
+      "$ref": "#/$defs/workflow"
     }
-  ]
+  ],
+  "$defs": {
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "workflow/1"
+        },
+        "id": {
+          "type": "string"
+        },
+        "component_type": {
+          "const": "workflow"
+        },
+        "tags": {
+          "const": [
+            "workflow"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "ref",
+              "purpose"
+            ]
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action_ref": {
+                "type": "string"
+              },
+              "target_ref": {
+                "type": "string"
+              },
+              "parameter_ref": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action_ref",
+              "target_ref"
+            ]
+          }
+        },
+        "preconditions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "evidence_ref": {
+                "type": "string"
+              },
+              "predicate": {
+                "const": "is_true"
+              }
+            },
+            "required": [
+              "evidence_ref",
+              "predicate"
+            ]
+          }
+        },
+        "postconditions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "evidence_ref": {
+                "type": "string"
+              },
+              "predicate": {
+                "const": "is_true"
+              }
+            },
+            "required": [
+              "evidence_ref",
+              "predicate"
+            ]
+          }
+        },
+        "source_trace_id": {
+          "type": "string"
+        },
+        "source_index": {
+          "type": "object"
+        },
+        "source_digest": {
+          "type": "string"
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "const": "llm"
+            },
+            "prompt_version": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "input_digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "prompt_version",
+            "model",
+            "input_digest"
+          ]
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "proposed",
+                "validated",
+                "replay-verified"
+              ]
+            },
+            "verified_contexts": {
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "verified_contexts"
+          ]
+        },
+        "confidence_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "grounded_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "total_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "independent_result_observed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "grounded_steps",
+            "total_steps",
+            "independent_result_observed"
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "id",
+        "component_type",
+        "tags",
+        "name",
+        "description",
+        "parameters",
+        "steps",
+        "preconditions",
+        "postconditions",
+        "source_trace_id",
+        "source_index",
+        "source_digest",
+        "provenance",
+        "lifecycle",
+        "confidence_basis"
+      ]
+    }
+  }
 }

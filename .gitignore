@@ -97,3 +97,9 @@ key.sh
 /tests/fixtures/board_creation_trace.provenance.json
 /tests/fixtures/creation_exploration_trace.provenance.json
 /tests/fixtures/list_creation_provenance.json
+
+# Local workflow experiment plans, results, and captured evidence.
+/result.txt
+/SMOKE_DESIGN.md
+/SMOKE_RESULTS.md
+/docs/page_objects/workflow_evidence/
