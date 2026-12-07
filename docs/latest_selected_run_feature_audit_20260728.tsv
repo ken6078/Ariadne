@@ -1,7 +1,0 @@
-AUT	run_directory	LLM_FILL	LLM_CLASSIFY	ONLINE_ATTENTION	TARGETED_PLANNING	WIDGET_TEACHER	DEEP_AUDIT	DEPTH_PROBE	VERIFIED_PROBE	SUPERVISOR
-Realworld	results/20260709/realworld/20260709_1651_realworld_online-attention-broad-auto	OFF	OFF	ON	OFF	ON	OFF	OFF	OFF	OFF
-TimeOff	results/20260709/timeoff/20260709_2131_timeoff_online-attention-broad-auto	ON	ON	ON	OFF	ON	OFF	OFF	OFF	OFF
-4gaBoards	results/20260711/4gaboards/20260711_2119_4gaboards_online-attention	OFF	OFF	ON	OFF	ON	OFF	OFF	OFF	OFF
-Gadael	results/20260720/gadael/20260720_2127_gadael_online-attention	ON	ON	ON	OFF	ON	OFF	OFF	OFF	OFF
-Parabank	results/20260711/parabank/20260711_2020_parabank_online-attention_60m_35.8-62.4	OFF	OFF	ON	OFF	ON	OFF	OFF	OFF	OFF
-Agilefant	results/20260711/agilefant/20260711_2020_agilefant_online-attention	OFF	OFF	ON	OFF	ON	OFF	OFF	OFF	OFF

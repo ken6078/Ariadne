@@ -1,7 +1,0 @@
-# Thesis / paper tooling — only needed for the scripts under docs/ that
-# generate or revise the .docx thesis and its figures.
-#
-# Install:  ./setup_env.sh --with-docs
-# Or:       pip install -r requirements-docs.txt
-
-python-docx>=1.1

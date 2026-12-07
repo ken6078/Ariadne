@@ -8,8 +8,6 @@ application under test (AUT).
 
 It is given no site map, no route list and no hand-written script.
 
-**Handing this project over?** [DOCS.md](docs/DOCS.md) maps every document to current / reference / historical, and lists the three things newcomers trip over.
-
 ---
 
 ## 1. Install the environment
@@ -38,8 +36,7 @@ To check at any point what is present and what is missing:
 ```
 
 It prints each requirement with a pass/fail and the exact command that fixes a
-failure. Detail on manual setup, choosing a different interpreter, and pulling
-the AUT images: **[INSTALL.md](docs/INSTALL.md)**.
+failure. Use `./setup_env.sh --help` for setup options, including `--pull-auts`.
 
 ---
 
@@ -99,8 +96,6 @@ watching.
 
 ### Target and feature toggles
 
-![Launcher, top](docs/images/launcher_main.png)
-
 **TARGET APPLICATION** picks the AUT. Port and coverage tool fill in
 automatically, and the line underneath tells you which applications are
 benchmark-comparable and which are coverage-ready.
@@ -123,10 +118,8 @@ Turning one off and re-running is how each feature's contribution gets measured.
 
 ### Presets, parameters, and batch mode
 
-![Launcher, middle](docs/images/launcher_parameters.png)
-
-**QUICK PRESETS** set the whole toggle board at once — `online-attention` is the
-configuration behind the numbers in section 7.
+**QUICK PRESETS** set the whole toggle board at once; `online-attention` is one
+available configuration.
 
 **PARAMETERS** are the run's shape: timeout in minutes (the main knob), max
 steps, deep-audit minutes, and the workflow stall/wait/outcome-window settings.
@@ -139,8 +132,6 @@ phase, stage, elapsed and remaining. **GRAPH VIEWER** shows the plan tree and th
 web graph the agent is building.
 
 ### Launching
-
-![Launcher, bottom](docs/images/launcher_launch.png)
 
 - **Preview Command** — shows the exact command line your settings produce
 - **Copy Command** — copies it, so you can reproduce the same run headlessly
@@ -182,7 +173,7 @@ Environment variables worth knowing:
 
 ```bash
 ENABLE_AUT_SPECIFIC_RECIPES=1   # allow hand-written per-application behaviour
-                                # (default 0 — see Fairness below)
+                                # (default 0)
 EXPLORE_BUDGET_FLOOR_MINUTES=55 # keep exploring this long before early-stop
                                 # logic may fire; set it near --rule-min
 MEMORY_GUARD_TREE_RSS_MB=7000   # raise for heavy SPAs; gadael needs ~6GB
@@ -240,42 +231,9 @@ The scope matters more than it sounds. gadael's frontend bundle is 24,056 of its
 33,361 statements; 4gaboards is the opposite, with most of its logic in the
 browser, so applying server-source there measures a quarter of the application.
 
-```bash
-python scripts/plot_six_aut_trend.py    # coverage curves, tail slope, saturation
-```
-
 ---
 
-## 7. Where it currently stands
-
-Six applications, n=3, 60-minute runs, `ENABLE_AUT_SPECIFIC_RECIPES=0`:
-
-| AUT | full | server-source | reachable |
-|---|---:|---:|---:|
-| realworld | 85.62 | 88.74 | 88.74 |
-| timeoff | 65.33 | 65.33 | 65.33 |
-| gadael | 46.98 | 49.89 | 49.89 |
-| 4gaboards | 42.87 | 31.82 | 37.90 |
-| agilefant | 39.60 | 39.60 | 39.60 |
-| parabank | 39.17 | 39.17 | 48.05 |
-
-Since that campaign, work on reaching navigation that only exists once a menu is
-opened moved gadael's server-source to **53.97** (n=3, range 53.77-54.19) — every
-round above the best round before it, and the spread tightened from 0.90 to 0.42.
-The other five have not been re-measured since, so the average above still stands. [docs/gadael/gadeal_improve_idea.md](docs/gadael/gadeal_improve_idea.md)
-has the account, including the hypotheses that were tested and rejected.
-
-### Fairness
-
-`ENABLE_AUT_SPECIFIC_RECIPES` defaults to **0**, so no hand-written,
-application-named behaviour runs. Coverage produced by such a recipe measures
-the person who wrote it, not the agent, and a reader cannot tell the two apart
-from a headline number. Set it to 1 only to measure the gap between the generic
-path and the hand-written one, and label any such number as an upper bound.
-
----
-
-## 8. Tests
+## 7. Tests
 
 Run them from the **repository root** — the tests import `aiguide_standalone.*`,
 so the parent must be on the path:
@@ -290,7 +248,7 @@ or a live AUT. Everything else should pass (~1400 tests).
 
 ---
 
-## 9. Repository layout
+## 8. Repository layout
 
 | Path | |
 |---|---|
@@ -301,19 +259,17 @@ or a live AUT. Everything else should pass (~1400 tests).
 | `agent_framework/` | perception, coverage accounting, viewport filtering |
 | `core/` | browser driver, structured observer, prompts, logging |
 | `infrastructure/` | the Playwright driver |
-| `scripts/` | reusable tooling — coverage tables, plots, diagnostics, AUT bootstraps |
+| `scripts/` | reusable tooling — coverage tables, diagnostics, AUT bootstraps |
 | `scripts/manual/` | standalone demos run by hand (`test_`-prefixed but not pytest) |
-| `docs/` | everything written down; [DOCS.md](docs/DOCS.md) maps it |
-| `experiments/` | one-off scripts from past investigations, by topic and [indexed](experiments/README.md) |
 | `docker/` | AUT compose files |
 
 Shell scripts at the top level are the ones the code itself calls:
 `setup_env.sh`, `run_aiguide_python.sh`, `run_ablation.sh`, `run_full_on.sh`,
-`batch_run.sh`, `clear.sh`. Everything else moved into `experiments/`.
+`batch_run.sh`, `clear.sh`.
 
 ---
 
-## 10. Architecture
+## 9. Architecture
 
 Clean Architecture, four layers. The Domain Layer must stay pure Python — no
 network, browser, or automation imports.
@@ -387,5 +343,3 @@ network, browser, or automation imports.
 | Killed around step 20-30 | memory guard; raise `MEMORY_GUARD_TREE_RSS_MB` |
 | Container name conflicts that will not clear | sidecars from another compose project: `docker rm -f $(docker ps -aq --filter name=<aut>)` |
 | `launcher.py` will not start | tkinter missing (`python3-tk`) or no display — use the command line instead |
-
-More in [INSTALL.md](docs/INSTALL.md#troubleshooting).

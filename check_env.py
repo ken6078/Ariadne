@@ -88,7 +88,6 @@ PACKAGES: list[tuple[str, str, bool, str]] = [
     ("networkx", "networkx", True, "site-map graph rendering"),
     ("PIL", "pillow", True, "launcher GUI icons"),
     ("google.generativeai", "google-generativeai", False, "optional Gemini backend (LLM_PROVIDER=gemini)"),
-    ("docx", "python-docx", False, "optional: docs/ thesis scripts"),
     ("pytest", "pytest", False, "optional: running tests/"),
 ]
 

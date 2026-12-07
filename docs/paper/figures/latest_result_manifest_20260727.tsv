@@ -1,7 +1,0 @@
-AUT	profile	run_directory	elapsed_s	steps	history_line_pct	history_branch_pct	reported_scope	reported_line_pct	reported_branch_pct
-Realworld	online-attention-broad-auto	results/20260709/realworld/20260709_1651_realworld_online-attention-broad-auto	3601.0	420	84.33	71.10	coverage-history/full-app	84.33	71.10
-4gaBoards	online-attention	results/20260711/4gaboards/20260711_2119_4gaboards_online-attention	3594.3	124	42.35	32.55	coverage-history/full-app	42.35	32.55
-TimeOff	online-attention-broad-auto	results/20260709/timeoff/20260709_2131_timeoff_online-attention-broad-auto	3597.6	747	63.49	47.88	coverage-history/full-app	63.49	47.88
-Gadael	online-attention	results/20260720/gadael/20260720_2127_gadael_online-attention	3589.4	145	45.81	25.46	server-source-only	45.34	24.71
-Parabank	online-attention	results/20260711/parabank/20260711_2020_parabank_online-attention_60m_35.8-62.4	3597.9	1025	35.79	62.43	coverage-history/full-app	35.79	62.43
-Agilefant	online-attention	results/20260711/agilefant/20260711_2020_agilefant_online-attention	3597.8	608	40.42	69.13	coverage-history/full-app	40.42	69.13

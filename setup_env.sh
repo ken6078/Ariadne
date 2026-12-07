@@ -6,9 +6,8 @@
 #                                     current Python, then verify
 #   ./setup_env.sh --venv             create ./.venv first and install there
 #   ./setup_env.sh --with-dev         also install pytest
-#   ./setup_env.sh --with-docs        also install python-docx (thesis scripts)
 #   ./setup_env.sh --with-optional    also install the Gemini backend
-#   ./setup_env.sh --all              core + dev + docs + optional
+#   ./setup_env.sh --all              core + dev + optional
 #   ./setup_env.sh --pull-auts        additionally pull/build the AUT images
 #   ./setup_env.sh --check            verify only, install nothing
 #
@@ -21,7 +20,6 @@ REPO_ROOT="${SCRIPT_DIR}"
 
 USE_VENV=0
 WITH_DEV=0
-WITH_DOCS=0
 WITH_OPTIONAL=0
 PULL_AUTS=0
 CHECK_ONLY=0
@@ -31,9 +29,8 @@ for arg in "$@"; do
   case "$arg" in
     --venv)          USE_VENV=1 ;;
     --with-dev)      WITH_DEV=1 ;;
-    --with-docs)     WITH_DOCS=1 ;;
     --with-optional) WITH_OPTIONAL=1 ;;
-    --all)           WITH_DEV=1; WITH_DOCS=1; WITH_OPTIONAL=1 ;;
+    --all)           WITH_DEV=1; WITH_OPTIONAL=1 ;;
     --pull-auts)     PULL_AUTS=1 ;;
     --check)         CHECK_ONLY=1 ;;
     --skip-browser)  SKIP_BROWSER=1 ;;
@@ -100,7 +97,6 @@ info "Upgrading pip"
 
 REQ_ARGS=(-r "${SCRIPT_DIR}/requirements.txt")
 [[ "${WITH_DEV}" -eq 1 ]]      && REQ_ARGS+=(-r "${SCRIPT_DIR}/requirements-dev.txt")
-[[ "${WITH_DOCS}" -eq 1 ]]     && REQ_ARGS+=(-r "${SCRIPT_DIR}/requirements-docs.txt")
 [[ "${WITH_OPTIONAL}" -eq 1 ]] && REQ_ARGS+=(-r "${SCRIPT_DIR}/requirements-optional.txt")
 
 info "Installing Python dependencies"
